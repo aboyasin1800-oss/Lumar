@@ -1,85 +1,19 @@
-﻿SET NOCOUNT ON;
-WITH c AS (
-  SELECT s.name AS schema_name, t.name AS table_name, SUM(p.rows) AS current_row_count
+SET NOCOUNT ON;
+WITH live AS (
+  SELECT s.name AS schema_name, t.name AS table_name, ISNULL(SUM(p.rows),0) AS current_row_count
   FROM sys.tables t
   JOIN sys.schemas s ON s.schema_id=t.schema_id
   LEFT JOIN sys.partitions p ON p.object_id=t.object_id AND p.index_id IN (0,1)
   WHERE t.is_ms_shipped=0
-  GROUP BY s.name, t.name
+  GROUP BY s.name,t.name
+), protected(table_name) AS (
+  SELECT table_name FROM (VALUES (N'__EFMigrationsHistory'),(N'AccountingEventDefinitions'),(N'AccountRoleMappings'),(N'BackupTrustRecords'),(N'CashAccounts'),(N'EmployeeContractTemplates'),(N'InventoryClassCatalog'),(N'InventoryFoundationProcedureBackups'),(N'InventoryUnitCatalog'),(N'LedgerAccounts'),(N'LoyaltyPiecePointSettings'),(N'LoyaltyProgramSettings'),(N'LoyaltyReadyMadeProductTypePointSettings'),(N'LoyaltyRules'),(N'MessageTemplates'),(N'Messages_Templates'),(N'PricingApprovalHistory'),(N'PricingAuditLogs'),(N'PricingConsumptionRules'),(N'PricingCostItems'),(N'PricingCostMatrices'),(N'PricingCostMatrixItems'),(N'PricingMarginPolicies'),(N'PricingMeasurementFields'),(N'PricingMeasurementProfiles'),(N'PricingProductTypes'),(N'PricingRules'),(N'PricingSimulationRuns'),(N'PricingSizeClasses'),(N'PricingWastePolicies'),(N'RolePermissionMappings'),(N'ScannerStageProductPermissions'),(N'Scanners'),(N'SecurityPermissions'),(N'SecurityRoles'),(N'UserClaimMappings'),(N'UserRoleAssignments'),(N'VipLevelEvaluationCriteria'),(N'VipLevels'),(N'Warehouses'),(N'Departments'),(N'System_Settings'),(N'PieceWageRates')) v(table_name)
 )
-SELECT schema_name, table_name, current_row_count,
-       CASE
-         WHEN table_name IN (
-           'Customers','CustomerAdvanceApplications','CustomerLedgerEntries','CustomerMeasurements','CustomerMessages','CustomerNotifications',
-           'Orders','OrderItems','Pieces','Piece_Measurements','Piece_Rates','Production_Tracking','ProductionOrders','ProductionBatches','ProductionMaterialConsumptions',
-           'Employees','EmployeeAdvances','EmployeeAttendances','EmployeeContracts','EmployeeDailyAccruals','EmployeeDailyEligibility','EmployeeDailyExpenses',
-           'EmployeeDrawSettlements','EmployeeLedgerEntries','EmployeePayments','EmployeePieceRateAssignments','EmployeeStatusHistory','EmployeeSeasonalBonuses','EmployeeDocuments',
-           'Suppliers','SupplierInvoices','SupplierInvoiceLines','SupplierFinancialInvoices','SupplierFinancialPayments','SupplierFinancialPaymentAllocations',
-           'SupplierLedgerEntries','SupplierPayments','SupplierPaymentAllocations','SupplierPaymentAcknowledgements','SupplierTransactions',
-           'PurchaseOrders','PurchaseOrderItems','GoodsReceipts','GoodsReceiptItems','GoodsReceiptReversals','GoodsReceiptReversalLines','GoodsReceiptDifferences','InventoryItems','InventoryTransactions',
-           'InventoryReceiptLines','InventoryReceiptPostings','InventoryItemFoundation','InventoryValuationSnapshots','FabricRolls','Fabrics','Fabrics_Inventory',
-           'OrderItemFabrics','ProductMaterials','Products','ReadyMadeInventoryProducts','ReadyMadeProductionOrders','ReadyMadeProductionOrderItems','ReadyMadeProductionOrderPieceInstances',
-           'ReadyMadeSaleCostPostings','ImportedReadyMadeInventoryReceipts','ImportedReadyMadeProducts','ImportedReadyMadeSaleCostPostings',
-           'Payments','PaymentDisputes','Payments_Log','AccountingEvents','JournalEntries','JournalEntryLines','FinancialTransactions','CashMovements',
-           'LoyaltyAccounts','LoyaltyRedemptions','LoyaltyRewards','LoyaltyTransactions','ReferralAccounts','ReferralAnalytics','ReferralCodes','ReferralRewards','ReferralTransactions',
-           'MobileAccounts','MobileAccountCustomerAccess','MobileSessions','MobilePushDevices','MobileRecoveryChallenges','Sent_Log','Sent_Messages','CustomerNotifications','SupplierNotifications','SupplierMessages',
-           'TrackingEvents','UserActivityLogs','UserSessions','MeasurementCardPrintHistory','ToolIssuances','ToolIssuanceReturns','ToolIssuanceReversals','TailoringCostPostings','TailoringOrderEditOperations',
-           'TailoringPieceAddOperations','TailoringPieceBenefitBalances','TailoringPieceCancellations','TailoringPieceSaleValues','Live_Scan','RecoveryRecords','RestoreRecords','StageAttributionCorrections',
-           'PerformanceMetricRecords','ServiceAvailabilityRecords','SupplierAnnouncements'
-         ) THEN 'PURE_OPERATIONAL'
-         WHEN table_name IN (
-           'System_Settings','CashAccounts','LedgerAccounts','AccountingEventDefinitions','AccountRoleMappings','InventoryClassCatalog','InventoryUnitCatalog',
-           'PricingProductTypes','PricingMeasurementFields','PricingMeasurementProfiles','PricingSizeClasses','PricingConsumptionRules','PricingRules','PricingMarginPolicies',
-           'PricingCostItems','PricingCostMatrices','PricingCostMatrixItems','PricingWastePolicies','PricingApprovalHistory','PricingAuditLogs','PricingSimulationRuns',
-           'VipLevels','VipLevelEvaluationCriteria','LoyaltyProgramSettings','LoyaltyPiecePointSettings','LoyaltyRules','LoyaltyReadyMadeProductTypePointSettings','LoyaltyImportedReadyMadeProductPointSettings',
-           'MessageTemplates','Messages_Templates','EmployeeContractTemplates','Departments','Warehouses','Scanners','SecurityRoles','SecurityPermissions','RolePermissionMappings',
-           'UserRoleAssignments','UserClaimMappings','Users','BackupTrustRecords','InventoryFoundationProcedureBackups','ProductMaterials','Products','InventoryItemFoundation'
-         ) THEN 'PRESERVE_BASELINE'
-         WHEN table_name IN (
-           'AuditLogs','ApiFailureLogs','BackupRecords','BillOfMaterials','CancelledPieceDisposition','CustomerMeasurements','CustomerMessages','CustomerNotifications','Employee_Workflow','Employee_Draws',
-           'EmployeeDocuments','EmployeeSeasonalBonuses','EmployeeStatusHistory','FinancialTransactions','FinishedProductReceipts','Invoice_Details','Invoice_Header','LeaveRequests','MeasurementCardPrintHistory',
-           'PaymentDisputes','PayrollItems','PayrollPeriods','PayrollRecords','PieceWageRates','PieceWageRecords','ProductionOrders','ProductionMaterialConsumptions','ReferralAnalytics','SecurityDriftRecords',
-           'SecurityEventLogs','Sent_Log','Sent_Messages','SupplierFinancialPaymentAllocations','SupplierLedgerEntries','SystemHealthRecords','TailoringPieceBenefitBalances','TailoringPieceCancellations',
-           'TrackingEvents','UserActivityLogs','UserSessions','VipLevelEvaluationCriteria'
-         ) THEN 'MIXED_RULE'
-         ELSE 'EXCEPTION_REVIEW'
-       END AS current_state_role,
-       CASE
-         WHEN table_name IN (
-           'Customers','CustomerAdvanceApplications','CustomerLedgerEntries','CustomerMeasurements','CustomerMessages','CustomerNotifications','Orders','OrderItems','Pieces','Piece_Measurements','Piece_Rates','Production_Tracking','ProductionOrders','ProductionBatches','ProductionMaterialConsumptions',
-           'Employees','EmployeeAdvances','EmployeeAttendances','EmployeeContracts','EmployeeDailyAccruals','EmployeeDailyEligibility','EmployeeDailyExpenses','EmployeeDrawSettlements','EmployeeLedgerEntries','EmployeePayments','EmployeePieceRateAssignments','EmployeeStatusHistory','EmployeeSeasonalBonuses','EmployeeDocuments',
-           'Suppliers','SupplierInvoices','SupplierInvoiceLines','SupplierFinancialInvoices','SupplierFinancialPayments','SupplierFinancialPaymentAllocations','SupplierLedgerEntries','SupplierPayments','SupplierPaymentAllocations','SupplierPaymentAcknowledgements','SupplierTransactions',
-           'PurchaseOrders','PurchaseOrderItems','GoodsReceipts','GoodsReceiptItems','GoodsReceiptReversals','GoodsReceiptReversalLines','GoodsReceiptDifferences','InventoryItems','InventoryTransactions','InventoryReceiptLines','InventoryReceiptPostings','FabricRolls','Fabrics','Fabrics_Inventory','OrderItemFabrics',
-           'Products','ReadyMadeInventoryProducts','ReadyMadeProductionOrders','ReadyMadeProductionOrderItems','ReadyMadeProductionOrderPieceInstances','ReadyMadeSaleCostPostings','ImportedReadyMadeInventoryReceipts','ImportedReadyMadeProducts','ImportedReadyMadeSaleCostPostings',
-           'Payments','PaymentDisputes','Payments_Log','AccountingEvents','JournalEntries','JournalEntryLines','FinancialTransactions','CashMovements',
-           'LoyaltyAccounts','LoyaltyRedemptions','LoyaltyRewards','LoyaltyTransactions','ReferralAccounts','ReferralAnalytics','ReferralCodes','ReferralRewards','ReferralTransactions',
-           'MobileAccounts','MobileAccountCustomerAccess','MobileSessions','MobilePushDevices','MobileRecoveryChallenges','Sent_Log','Sent_Messages','SupplierNotifications','SupplierMessages','TrackingEvents','UserActivityLogs','UserSessions'
-         ) THEN 'RESET_OPERATIONAL_SCOPE'
-         ELSE 'PRESERVE_BASELINE_SCOPE'
-       END AS reset_scope,
-       CASE
-         WHEN table_name IN (
-           'System_Settings','CashAccounts','LedgerAccounts','AccountingEventDefinitions','AccountRoleMappings','InventoryClassCatalog','InventoryUnitCatalog',
-           'PricingProductTypes','PricingMeasurementFields','PricingMeasurementProfiles','PricingSizeClasses','PricingConsumptionRules','PricingRules','PricingMarginPolicies',
-           'PricingCostItems','PricingCostMatrices','PricingCostMatrixItems','PricingWastePolicies','PricingApprovalHistory','PricingAuditLogs','PricingSimulationRuns',
-           'VipLevels','VipLevelEvaluationCriteria','LoyaltyProgramSettings','LoyaltyPiecePointSettings','LoyaltyRules','LoyaltyReadyMadeProductTypePointSettings','LoyaltyImportedReadyMadeProductPointSettings',
-           'MessageTemplates','Messages_Templates','EmployeeContractTemplates','Departments','Warehouses','Scanners','Users','SecurityRoles','SecurityPermissions','RolePermissionMappings','UserRoleAssignments','UserClaimMappings'
-         ) THEN 'PROTECT_CURRENT_BASELINE'
-         ELSE 'RETAIN_CURRENT_IDENTITY'
-       END AS preserve_scope,
-       CASE
-         WHEN table_name IN (
-           'System_Settings','CashAccounts','LedgerAccounts','AccountingEventDefinitions','AccountRoleMappings','InventoryClassCatalog','InventoryUnitCatalog',
-           'PricingProductTypes','MessageTemplates','Messages_Templates','SecurityRoles','SecurityPermissions','RolePermissionMappings','UserRoleAssignments','UserClaimMappings','Users'
-         ) THEN 'PRIMARY_KEY_AND_REFERENCE_VALUES'
-         WHEN table_name IN ('Customers','Orders','OrderItems','Pieces','Employees','Suppliers','GoodsReceipts','PurchaseOrders','Payments','AccountingEvents','InventoryItems','FabricRolls','Products') THEN 'PARENT_CHILD_FK_AND_KEY_RANGE'
-         ELSE 'CURRENT_ROWSET_AND_FK_INTEGRITY'
-       END AS baseline_verification_method,
-       CASE
-         WHEN table_name IN ('Customers','Orders','OrderItems','Pieces','Employees','Suppliers','GoodsReceipts','PurchaseOrders','Payments','AccountingEvents','InventoryItems','FabricRolls','Products','MobileAccounts','LoyaltyAccounts','ReferralAccounts') THEN 'Operational lifecycle table representing test-created business activity; baseline currently clean and should be restored to same reference state after reset.'
-         WHEN table_name IN ('System_Settings','CashAccounts','LedgerAccounts','AccountingEventDefinitions','SecurityRoles','SecurityPermissions','RolePermissionMappings','Users','MessageTemplates','Messages_Templates') THEN 'Protected baseline definition, security foundation, or config template; must remain aligned with current clean reference.'
-         WHEN table_name IN ('AuditLogs','ApiFailureLogs','BackupRecords','TrackingEvents','UserActivityLogs','UserSessions','SecurityEventLogs') THEN 'Mixed or system-scope table; keep current baseline unless business rule explicitly marks it as operational runtime data.'
-         ELSE 'Current clean state must be preserved as reference baseline; no destructive action is implied by this file.'
-       END AS notes
-FROM c
-ORDER BY schema_name, table_name;
+SELECT l.schema_name,l.table_name,l.current_row_count,
+       CASE WHEN l.table_name=N'Users' THEN N'MIXED_RULE' WHEN p.table_name IS NOT NULL THEN N'PRESERVE_BASELINE' ELSE N'PURE_OPERATIONAL' END AS current_state_role,
+       CASE WHEN l.table_name=N'Users' OR p.table_name IS NULL THEN N'RESET_OPERATIONAL_SCOPE' ELSE N'PRESERVE_BASELINE_SCOPE' END AS reset_scope,
+       CASE WHEN l.table_name=N'Users' THEN N'PRESERVE_ADMIN_ONLY' WHEN p.table_name IS NOT NULL THEN N'PROTECT_CURRENT_BASELINE' ELSE N'RETAIN_CURRENT_IDENTITY' END AS preserve_scope,
+       CASE WHEN l.table_name=N'Users' THEN N'ADMIN_ROWSET_AND_LOGIN_CONTINUITY' WHEN p.table_name IS NOT NULL THEN N'CURRENT_ROWSET_AND_FK_INTEGRITY' ELSE N'PARENT_CHILD_FK_AND_OPERATIONAL_ZERO' END AS baseline_verification_method,
+       CASE WHEN l.table_name=N'Users' THEN N'Mixed identity table: preserve active Admin accounts and remove operational Customer, Employee, and Supplier accounts.' WHEN p.table_name IS NOT NULL THEN N'Protected reference, security foundation, configuration, template, or immutable identity baseline.' ELSE N'Operational test-created lifecycle data; delete all rows with FK-child-first ordering.' END AS notes
+FROM live l LEFT JOIN protected p ON p.table_name=l.table_name
+ORDER BY l.schema_name,l.table_name;

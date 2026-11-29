@@ -6,7 +6,8 @@ param(
     [ValidateSet('Preview','Execute','Verify')]
     [string]$Mode = 'Preview',
     [switch]$AllowExecute,
-    [switch]$AllowTestClone
+    [switch]$AllowTestClone,
+    [switch]$SimulateFailure
 )
 
 $ErrorActionPreference = 'Stop'
@@ -48,14 +49,32 @@ function Invoke-SqlQuery {
         '-I',
         '-h', '-1',
         '-W',
-        '-Q', $Query
+        '-b'
     )
 
-    $output = & sqlcmd @args 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        throw "sqlcmd failed: $($output | Out-String)"
+    $queryFile = $null
+    if ($Query.Length -gt 24000) {
+        $queryFile = Join-Path ([IO.Path]::GetTempPath()) ("r3-reset-{0}.sql" -f [guid]::NewGuid().ToString('N'))
+        [IO.File]::WriteAllText($queryFile, $Query, [Text.UTF8Encoding]::new($false))
+        $args += @('-i', $queryFile)
     }
-    return $output
+    else {
+        $args += @('-Q', $Query)
+    }
+
+    try {
+        $output = & sqlcmd @args 2>&1
+        $outputText = $output | Out-String
+        if ($LASTEXITCODE -ne 0 -or $outputText -match '(^|\r?\n)Msg\s+\d+[,\s]') {
+            throw "sqlcmd failed: $outputText"
+        }
+        return $output
+    }
+    finally {
+        if ($queryFile -and (Test-Path -LiteralPath $queryFile)) {
+            Remove-Item -LiteralPath $queryFile -Force
+        }
+    }
 }
 
 function Get-CurrentTableCount {
@@ -96,8 +115,8 @@ function Assert-ManifestConsistency {
     )
 
     $tableNames = @($ManifestRows | ForEach-Object { $_.table_name })
-    if ($tableNames.Count -ne 179) {
-        throw "Manifest table count mismatch. Expected 179 user tables, found $($tableNames.Count)."
+    if ($tableNames.Count -ne 181) {
+        throw "Manifest table count mismatch. Expected 181 user tables, found $($tableNames.Count)."
     }
 
     $dups = $tableNames | Group-Object | Where-Object { $_.Count -gt 1 }
@@ -106,19 +125,57 @@ function Assert-ManifestConsistency {
     }
 
     $fkCount = @($DependencyRows).Count
-    if ($fkCount -ne 305) {
-        throw "Dependency graph count mismatch. Expected 305 FKs, found $fkCount."
+    if ($fkCount -ne 307) {
+        throw "Dependency graph count mismatch. Expected 307 FKs, found $fkCount."
     }
 
-    $pure = $ManifestRows | Where-Object { $_.current_state_role -eq 'PURE_OPERATIONAL' }
-    $preserve = $ManifestRows | Where-Object { $_.current_state_role -eq 'PRESERVE_BASELINE' }
-    $mixed = $ManifestRows | Where-Object { $_.current_state_role -eq 'MIXED_RULE' }
-    $exceptions = $ManifestRows | Where-Object { $_.current_state_role -eq 'EXCEPTION_REVIEW' }
+    $pure = @($ManifestRows | Where-Object { $_.current_state_role -eq 'PURE_OPERATIONAL' })
+    $preserve = @($ManifestRows | Where-Object { $_.current_state_role -eq 'PRESERVE_BASELINE' })
+    $mixed = @($ManifestRows | Where-Object { $_.current_state_role -eq 'MIXED_RULE' })
+    $validRoles = @('PURE_OPERATIONAL', 'PRESERVE_BASELINE', 'MIXED_RULE')
+    $invalid = @($ManifestRows | Where-Object { $_.current_state_role -notin $validRoles })
 
     if ($pure.Count -lt 1) { throw 'No PURE_OPERATIONAL tables were found in the manifest.' }
     if ($preserve.Count -lt 1) { throw 'No PRESERVE_BASELINE tables were found in the manifest.' }
     if ($mixed.Count -lt 1) { throw 'No MIXED_RULE tables were found in the manifest.' }
-    if ($exceptions.Count -lt 1) { throw 'No EXCEPTION_REVIEW tables were found in the manifest.' }
+    if ($invalid.Count -gt 0) { throw "Invalid manifest roles found: $($invalid.table_name -join ', ')" }
+}
+
+function Get-CyclicForeignKeyNames {
+    param(
+        [System.Collections.IEnumerable]$OperationalTables,
+        [System.Collections.IEnumerable]$DependencyRows
+    )
+
+    $edges = @(
+        $DependencyRows |
+        Group-Object foreign_key_name |
+        ForEach-Object {
+            $first = $_.Group[0]
+            if ($first.child_table -in $OperationalTables -and $first.parent_table -in $OperationalTables -and $first.child_table -ne $first.parent_table -and $first.delete_referential_action -eq 'NO_ACTION') {
+                [pscustomobject]@{ Name = [string]$_.Name; Child = [string]$first.child_table; Parent = [string]$first.parent_table }
+            }
+        }
+    )
+
+    $cyclicNames = @()
+    foreach ($edge in $edges) {
+        $visited = @{}
+        $pending = [System.Collections.Generic.Stack[string]]::new()
+        $pending.Push($edge.Parent)
+        $found = $false
+        while ($pending.Count -gt 0 -and -not $found) {
+            $node = $pending.Pop()
+            if ($node -eq $edge.Child) { $found = $true; break }
+            if ($visited.ContainsKey($node)) { continue }
+            $visited[$node] = $true
+            foreach ($next in @($edges | Where-Object { $_.Child -eq $node })) {
+                $pending.Push($next.Parent)
+            }
+        }
+        if ($found) { $cyclicNames += $edge.Name }
+    }
+    return @($cyclicNames | Select-Object -Unique)
 }
 
 function Build-DeletePlan {
@@ -127,61 +184,235 @@ function Build-DeletePlan {
         [System.Collections.IEnumerable]$DependencyRows
     )
 
-    $candidateStates = @('PURE_OPERATIONAL', 'MIXED_RULE', 'EXCEPTION_REVIEW')
-    $protectedStates = @('PRESERVE_BASELINE')
-
-    $candidateRows = @($ManifestRows | Where-Object { $_.current_state_role -in $candidateStates })
-    $protectedRows = @($ManifestRows | Where-Object { $_.current_state_role -in $protectedStates })
-    $candidateTables = @($candidateRows | ForEach-Object { $_.table_name } | Select-Object -Unique | Sort-Object)
-    $protectedTables = @($protectedRows | ForEach-Object { $_.table_name } | Select-Object -Unique)
-
-    if (-not $candidateTables -or $candidateTables.Count -eq 0) {
+    $operationalRows = @($ManifestRows | Where-Object { $_.reset_scope -eq 'RESET_OPERATIONAL_SCOPE' })
+    $operationalTables = @($operationalRows | ForEach-Object { $_.table_name } | Select-Object -Unique | Sort-Object)
+    if (-not $operationalTables -or $operationalTables.Count -eq 0) {
         throw 'No operational reset candidates were found in the manifest.'
     }
 
-    $effectiveTables = @($candidateTables | Where-Object { $_ -notin $protectedTables })
-    if (-not $effectiveTables -or $effectiveTables.Count -eq 0) {
-        throw 'No manifest entries remain after excluding protected baseline tables.'
+    $blockedByProtectedChild = @(
+        $DependencyRows |
+        Where-Object {
+            $_.parent_table -in $operationalTables -and
+            $_.child_table -notin $operationalTables -and
+            $_.parent_table -ne 'Users'
+        }
+    )
+    if ($blockedByProtectedChild.Count -gt 0) {
+        $first = $blockedByProtectedChild | Select-Object -First 1
+        throw "Protected child $($first.child_table) still references operational parent $($first.parent_table) through $($first.foreign_key_name)."
     }
 
-    $deletionOrder = @()
-    foreach ($table in $effectiveTables) {
-        $dependencyCount = @(
-            $DependencyRows |
-            Where-Object { $_.child_table -eq $table -and $_.parent_table -in $effectiveTables }
-        ).Count
+    $cyclicNames = Get-CyclicForeignKeyNames -OperationalTables $operationalTables -DependencyRows $DependencyRows
+    $blockingDependencies = @()
+    foreach ($constraint in @($DependencyRows | Group-Object foreign_key_name)) {
+        $rows = @($constraint.Group)
+        $first = $rows[0]
+        if ($first.child_table -notin $operationalTables -or $first.parent_table -notin $operationalTables -or $first.child_table -eq $first.parent_table) {
+            continue
+        }
 
-        $deletionOrder += [pscustomobject]@{
-            TableName = $table
-            DependencyWeight = $dependencyCount
+        $allNullable = @($rows | Where-Object { [int]$_.child_column_is_nullable -ne 1 }).Count -eq 0
+        $outsideChecks = @($rows | Where-Object { [int]$_.child_column_in_check_constraint -ne 0 }).Count -eq 0
+        $eventPreparation = $first.child_table -eq 'AccountingEvents' -and $allNullable
+        $canBreakCycle = $first.foreign_key_name -in $cyclicNames -and ($eventPreparation -or ($outsideChecks -and $allNullable))
+        $requiresChildFirst = $first.delete_referential_action -eq 'CASCADE' -or ($first.delete_referential_action -eq 'NO_ACTION' -and -not $canBreakCycle)
+        if ($requiresChildFirst) {
+            $blockingDependencies += $rows
         }
     }
 
-    $ordered = @(
-        $deletionOrder |
-        Sort-Object -Property @(
-            @{ Expression = 'DependencyWeight'; Descending = $true },
-            @{ Expression = 'TableName'; Descending = $false }
+    $remaining = [System.Collections.Generic.List[string]]::new()
+    foreach ($table in $operationalTables) { $remaining.Add($table) }
+    $ordered = [System.Collections.Generic.List[object]]::new()
+
+    while ($remaining.Count -gt 0) {
+        $ready = @(
+            $remaining |
+            Where-Object {
+                $table = $_
+                -not @(
+                    $blockingDependencies |
+                    Where-Object {
+                        $_.parent_table -eq $table -and
+                        $_.child_table -in $remaining
+                    }
+                ).Count
+            } |
+            Sort-Object
         )
-    )
-    return @($ordered | ForEach-Object { [pscustomobject]@{ TableName = $_.TableName } })
+
+        if ($ready.Count -eq 0) {
+            throw "Dependency cycle detected among operational tables: $($remaining -join ', '). Foreign-key constraints will not be disabled."
+        }
+
+        foreach ($table in $ready) {
+            $ordered.Add([pscustomobject]@{ TableName = $table })
+            [void]$remaining.Remove($table)
+        }
+    }
+
+    return @($ordered)
 }
 
 function Build-ExecutionSql {
     param(
-        [System.Collections.IEnumerable]$DeletePlan
+        [System.Collections.IEnumerable]$DeletePlan,
+        [System.Collections.IEnumerable]$DependencyRows,
+        [switch]$SimulateFailure
     )
 
     if (-not $DeletePlan -or $DeletePlan.Count -eq 0) {
         throw 'No operational delete targets were found for the approved reset plan.'
     }
 
-    $sqlStatements = @()
+    $operationalTables = @($DeletePlan | ForEach-Object { $_.TableName })
+    $cyclicNames = Get-CyclicForeignKeyNames -OperationalTables $operationalTables -DependencyRows $DependencyRows
+    $nullableForeignKeys = @(
+        $DependencyRows |
+        Group-Object foreign_key_name |
+        Where-Object {
+            $rows = @($_.Group)
+            $first = $rows[0]
+            $first.child_table -in $operationalTables -and
+            $first.parent_table -in $operationalTables -and
+            $first.foreign_key_name -in $cyclicNames -and
+            $first.delete_referential_action -eq 'NO_ACTION' -and
+            @($rows | Where-Object { [int]$_.child_column_is_nullable -ne 1 }).Count -eq 0 -and
+            @($rows | Where-Object { [int]$_.child_column_in_check_constraint -ne 0 }).Count -eq 0
+        }
+    )
+
+    $sqlStatements = @(
+        @"
+PRINT 'ACCOUNTING_EVENTS_DETACH=START';
+BEGIN TRY
+    UPDATE [dbo].[AccountingEvents]
+    SET [AccountingEventType] = 20,
+        [SourceType] = N'ResetCleanup',
+        [SourceId] = [AccountingEventId],
+        [SourceOperationId] = NEWID(),
+        [OriginalAccountingEventId] = NULL,
+        [PaymentId] = NULL,
+        [OrderId] = NULL,
+        [MeasurementCardPrintHistoryId] = NULL,
+        [ReadyMadeInventoryProductId] = NULL,
+        [CustomerAdvanceApplicationId] = NULL,
+        [InventoryReceiptPostingId] = NULL,
+        [FabricConsumptionSourceId] = NULL,
+        [ProductionMaterialConsumptionId] = NULL,
+        [ReadyMadeSaleCostPostingId] = NULL,
+        [ImportedReadyMadeInventoryReceiptId] = NULL,
+        [ImportedReadyMadeSaleCostPostingId] = NULL,
+        [ToolIssuanceId] = NULL,
+        [ToolIssuanceReversalId] = NULL;
+END TRY
+BEGIN CATCH
+    PRINT 'FIRST_FAILED_TABLE=[dbo].[AccountingEvents]';
+    PRINT 'FIRST_FAILED_COMMAND=DETACH_OPERATIONAL_SOURCE_LINKS';
+    PRINT 'ROLLBACK_REQUIRED=YES';
+    THROW;
+END CATCH;
+PRINT 'ACCOUNTING_EVENTS_DETACH=COMPLETE';
+"@
+    )
+    foreach ($group in $nullableForeignKeys) {
+        $columns = @($group.Group | ForEach-Object { $_.child_column } | Select-Object -Unique)
+        $assignments = $columns | ForEach-Object { "[$_] = NULL" }
+        $predicates = $columns | ForEach-Object { "[$_] IS NOT NULL" }
+        $sqlStatements += "PRINT 'CYCLE_BREAK=$($group.Group[0].foreign_key_name)'; UPDATE [dbo].[$($group.Group[0].child_table)] SET $($assignments -join ', ') WHERE $($predicates -join ' OR ');"
+    }
+
     foreach ($item in $DeletePlan) {
-        $sqlStatements += "DELETE FROM [dbo].[$($item.TableName)];"
+        $deleteSql = if ($item.TableName -eq 'Users') {
+            "DELETE FROM [dbo].[Users] WHERE [UserRole] <> N'Admin';"
+        }
+        else {
+            "DELETE FROM [dbo].[$($item.TableName)];"
+        }
+
+        $failureLabel = "[dbo].[$($item.TableName)]"
+        $escapedDeleteSql = $deleteSql.Replace("'", "''")
+        $sqlStatements += @"
+PRINT 'DELETE_START=$failureLabel';
+BEGIN TRY
+    $deleteSql
+END TRY
+BEGIN CATCH
+    PRINT 'FIRST_FAILED_TABLE=$failureLabel';
+    PRINT 'FIRST_FAILED_COMMAND=$escapedDeleteSql';
+    PRINT 'ROLLBACK_REQUIRED=YES';
+    THROW;
+END CATCH;
+"@
+    }
+
+    if ($SimulateFailure) {
+        $sqlStatements += "PRINT 'FIRST_FAILED_TABLE=SYNTHETIC_FAIL_CLOSED_TEST'; PRINT 'FIRST_FAILED_COMMAND=THROW 51000'; THROW 51000, 'Synthetic fail-closed reset test.', 1;"
     }
 
     return $sqlStatements
+}
+
+function Build-DatabaseAssertionsSql {
+    param(
+        [System.Collections.IEnumerable]$ManifestRows
+    )
+
+    $statements = @()
+    foreach ($row in @($ManifestRows | Where-Object { $_.current_state_role -eq 'PRESERVE_BASELINE' })) {
+        $expected = [long]$row.current_row_count
+        $table = $row.table_name
+        $statements += "IF (SELECT COUNT_BIG(*) FROM [dbo].[$table]) <> $expected THROW 51001, 'Protected baseline count changed for $table.', 1;"
+    }
+    $statements += "IF (SELECT COUNT_BIG(*) FROM [dbo].[Users] WHERE [UserRole] = N'Admin' AND [IsActive] = 1) < 1 THROW 51002, 'No active Admin account remains.', 1;"
+    return $statements
+}
+
+function Build-OperationalZeroAssertionsSql {
+    param([System.Collections.IEnumerable]$DeletePlan)
+
+    $statements = @()
+    foreach ($item in $DeletePlan) {
+        $predicate = if ($item.TableName -eq 'Users') { "[UserRole] <> N'Admin'" } else { '1=1' }
+        $statements += "IF (SELECT COUNT_BIG(*) FROM [dbo].[$($item.TableName)] WHERE $predicate) <> 0 THROW 51003, 'Operational rows remain in $($item.TableName).', 1;"
+    }
+    return $statements
+}
+
+function Build-OrphanCheckSql {
+    param([System.Collections.IEnumerable]$DependencyRows)
+
+    $checks = @()
+    foreach ($constraint in @($DependencyRows | Group-Object foreign_key_name)) {
+        $rows = @($constraint.Group)
+        $first = $rows[0]
+        $joins = @($rows | ForEach-Object { "c.[$($_.child_column)] = p.[$($_.parent_column)]" })
+        $nonNull = @($rows | ForEach-Object { "c.[$($_.child_column)] IS NOT NULL" })
+        $nullParent = "p.[$($first.parent_column)] IS NULL"
+        $checks += "SELECT COUNT_BIG(*) AS OrphanRows FROM [dbo].[$($first.child_table)] c LEFT JOIN [dbo].[$($first.parent_table)] p ON $($joins -join ' AND ') WHERE $($nonNull -join ' AND ') AND $nullParent"
+    }
+
+    return "SET NOCOUNT ON; SELECT ISNULL(SUM(OrphanRows),0) FROM (`n$($checks -join "`nUNION ALL`n")`n) allChecks;"
+}
+
+function Get-OperationalTableCount {
+    param(
+        [string]$Server,
+        [string]$Database,
+        [string]$Table
+    )
+
+    if ($Table -eq 'Users') {
+        $query = "SET NOCOUNT ON; SELECT COUNT_BIG(*) FROM [dbo].[Users] WHERE [UserRole] <> N'Admin';"
+    }
+    else {
+        $query = "SET NOCOUNT ON; SELECT COUNT_BIG(*) FROM [dbo].[$Table];"
+    }
+    $output = Invoke-SqlQuery -Query $query -Server $Server -Database $Database
+    $value = ($output | Select-String -Pattern '\d+' -AllMatches | ForEach-Object { $_.Matches.Value } | Select-Object -Last 1)
+    if ($null -eq $value) { throw "Unable to read current count for operational table $Table." }
+    return [long]$value
 }
 
 Assert-AuthorizedTarget -TargetDb $Database -AllowTestClone:$AllowTestClone
@@ -206,20 +437,28 @@ $baselineCheck = @(
 )
 
 if ($Mode -eq 'Preview') {
+    $previewPlan = Build-DeletePlan -ManifestRows $manifestRows -DependencyRows $dependencyRows
+
     Write-Host 'R3 SAFE ZERO-OPERATIONAL RESET PREVIEW'
     Write-Host "Target database: $Database"
     Write-Host "Pure operational tables: $($pureRows.Count)"
     Write-Host "Preserve baseline tables: $($preserveRows.Count)"
     Write-Host "Mixed-rule tables: $($mixedRows.Count)"
     Write-Host "Exception tables: $($exceptionRows.Count)"
-    Write-Host "Operational cleanup candidates: $($operationalRows.Count)"
+    Write-Host "Operational cleanup candidates: $($previewPlan.Count)"
+    Write-Host ''
+
+    foreach ($item in $previewPlan) {
+        Write-Host "DELETE_PLAN_ORDER=$($item.TableName)"
+    }
     Write-Host ''
 
     foreach ($row in $operationalRows) {
         $schema = 'dbo'
         $table = $row.table_name
         $current = Get-CurrentTableCount -Server $Server -Database $Database -Schema $schema -Table $table
-        Write-Host "[$schema].[$table] -> current rows = $current ; planned action = DELETE ALL rows"
+        $action = if ($table -eq 'Users') { 'DELETE non-Admin roles only' } else { 'DELETE ALL rows' }
+        Write-Host "[$schema].[$table] -> current rows = $current ; planned action = $action"
     }
 
     foreach ($table in $baselineCheck) {
@@ -234,22 +473,52 @@ if ($Mode -eq 'Preview') {
 }
 
 if ($Mode -eq 'Verify') {
+    $deletePlan = Build-DeletePlan -ManifestRows $manifestRows -DependencyRows $dependencyRows
+    $nonZeroTables = @()
+    [long]$operationalRowsAfter = 0
+
     Write-Host 'R3 SAFE ZERO-OPERATIONAL RESET VERIFY (read-only)'
     Write-Host "Target database: $Database"
 
-    foreach ($row in $pureRows) {
-        $schema = 'dbo'
-        $table = $row.table_name
-        $count = Get-CurrentTableCount -Server $Server -Database $Database -Schema $schema -Table $table
-        Write-Host "[$schema].[$table] => $count rows"
+    foreach ($item in $deletePlan) {
+        $count = Get-OperationalTableCount -Server $Server -Database $Database -Table $item.TableName
+        $operationalRowsAfter += $count
+        if ($count -ne 0) { $nonZeroTables += $item.TableName }
+        Write-Host "OPERATIONAL_TABLE=$($item.TableName);ROWS=$count"
     }
 
-    foreach ($table in $baselineCheck) {
-        $count = Get-CurrentTableCount -Server $Server -Database $Database -Schema 'dbo' -Table $table
-        Write-Host "Preserve baseline [$table] => $count rows"
+    $protectedMismatches = @()
+    foreach ($row in $preserveRows) {
+        $actual = Get-CurrentTableCount -Server $Server -Database $Database -Schema 'dbo' -Table $row.table_name
+        $expected = [long]$row.current_row_count
+        if ($actual -ne $expected) { $protectedMismatches += "$($row.table_name):$actual/$expected" }
     }
 
-    Write-Host 'Verify guard status: PASS (read-only validation only)'
+    $adminQuery = "SET NOCOUNT ON; SELECT COUNT_BIG(*) FROM [dbo].[Users] WHERE [UserRole] = N'Admin' AND [IsActive] = 1;"
+    $adminOutput = Invoke-SqlQuery -Query $adminQuery -Server $Server -Database $Database
+    $adminCount = [long](($adminOutput | Select-String -Pattern '\d+' -AllMatches | ForEach-Object { $_.Matches.Value } | Select-Object -Last 1))
+
+    $orphanOutput = Invoke-SqlQuery -Query (Build-OrphanCheckSql -DependencyRows $dependencyRows) -Server $Server -Database $Database
+    $orphanCount = [long](($orphanOutput | Select-String -Pattern '\d+' -AllMatches | ForEach-Object { $_.Matches.Value } | Select-Object -Last 1))
+
+    $financialTables = @('AccountingEvents','CashMovements','CustomerAdvanceApplications','CustomerLedgerEntries','EmployeeLedgerEntries','FinancialTransactions','JournalEntries','JournalEntryLines','Payments','PaymentDisputes','SupplierLedgerEntries','SupplierPayments','SupplierPaymentAllocations','SupplierFinancialInvoices','SupplierFinancialPayments','SupplierFinancialPaymentAllocations','TailoringCostPostings')
+    $financialRows = 0
+    foreach ($table in $financialTables) {
+        if ($table -in $deletePlan.TableName) {
+            $financialRows += Get-OperationalTableCount -Server $Server -Database $Database -Table $table
+        }
+    }
+
+    $verifyPass = $operationalRowsAfter -eq 0 -and $nonZeroTables.Count -eq 0 -and $protectedMismatches.Count -eq 0 -and $orphanCount -eq 0 -and $financialRows -eq 0 -and $adminCount -ge 1
+    Write-Host "VERIFY_RESULT=$(if ($verifyPass) { 'PASS' } else { 'FAIL' })"
+    Write-Host "OPERATIONAL_ROWS_AFTER=$operationalRowsAfter"
+    Write-Host "NONZERO_OPERATIONAL_TABLES_AFTER=$(if ($nonZeroTables.Count -eq 0) { 'NONE' } else { $nonZeroTables -join ',' })"
+    Write-Host "PROTECTED_ROWS_PRESERVED=$(if ($protectedMismatches.Count -eq 0) { 'PASS' } else { 'FAIL' })"
+    Write-Host "ORPHAN_CHECK=$(if ($orphanCount -eq 0) { 'PASS' } else { 'FAIL' })"
+    Write-Host "FINANCIAL_INTEGRITY=$(if ($financialRows -eq 0) { 'PASS' } else { 'FAIL' })"
+    Write-Host "ADMIN_LOGIN_PRESERVED=$(if ($adminCount -ge 1) { 'PASS' } else { 'FAIL' })"
+    Write-Host "PROTECTED_BASELINE_MISMATCHES=$(if ($protectedMismatches.Count -eq 0) { 'NONE' } else { $protectedMismatches -join ',' })"
+    if (-not $verifyPass) { exit 1 }
     exit 0
 }
 
@@ -258,29 +527,48 @@ if ($Mode -eq 'Execute') {
         throw 'Execute mode requires -AllowExecute. No destructive reset was executed.'
     }
 
+    if ($SimulateFailure -and -not $AllowTestClone) {
+        throw 'Synthetic failure is permitted only for the approved isolated test clone with -AllowTestClone.'
+    }
+
     $deletePlan = Build-DeletePlan -ManifestRows $manifestRows -DependencyRows $dependencyRows
-    $deleteSql = Build-ExecutionSql -DeletePlan $deletePlan
+    $deleteSql = Build-ExecutionSql -DeletePlan $deletePlan -DependencyRows $dependencyRows -SimulateFailure:$SimulateFailure
 
-    Write-Host 'Executing safe reset plan for PURE_OPERATIONAL tables only...'
+    Write-Host 'Executing fail-closed safe reset plan...'
     Write-Host "Delete targets: $($deletePlan.Count)"
-    Write-Host "Protected mixed-rule tables excluded: $($mixedRows.Count)"
-    Write-Host "Exception tables excluded: $($exceptionRows.Count)"
+    Write-Host "Protected baseline tables: $($preserveRows.Count)"
+    Write-Host 'Foreign-key constraints remain enabled.'
 
-    $disableConstraints = @()
-    foreach ($item in $deletePlan) {
-        $disableConstraints += "ALTER TABLE [dbo].[$($item.TableName)] NOCHECK CONSTRAINT ALL;"
-    }
-
-    $reEnableConstraints = @()
-    foreach ($item in $deletePlan) {
-        $reEnableConstraints += "ALTER TABLE [dbo].[$($item.TableName)] WITH CHECK CHECK CONSTRAINT ALL;"
-    }
-
-    $transactionSql = "SET QUOTED_IDENTIFIER ON; SET ANSI_WARNINGS ON; SET XACT_ABORT ON; BEGIN TRY; BEGIN TRANSACTION; " + ($disableConstraints -join ' ') + ($deleteSql -join ' ') + ($reEnableConstraints -join ' ') + " COMMIT TRANSACTION; END TRY BEGIN CATCH; IF @@TRANCOUNT > 0 ROLLBACK; DECLARE @msg nvarchar(max)=ERROR_MESSAGE(); RAISERROR(@msg,16,1); END CATCH;"
+    $preflightAssertions = Build-DatabaseAssertionsSql -ManifestRows $manifestRows
+    $postDeleteAssertions = Build-OperationalZeroAssertionsSql -DeletePlan $deletePlan
+    $transactionSql = @"
+SET QUOTED_IDENTIFIER ON;
+SET ANSI_WARNINGS ON;
+SET XACT_ABORT ON;
+BEGIN TRY
+    BEGIN TRANSACTION;
+    $($preflightAssertions -join "`n    ")
+    $($deleteSql -join "`n")
+    $($postDeleteAssertions -join "`n    ")
+    $($preflightAssertions -join "`n    ")
+    COMMIT TRANSACTION;
+    PRINT 'COMMIT_PROVEN=YES';
+END TRY
+BEGIN CATCH
+    IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
+    PRINT 'ROLLBACK_PROVEN=YES';
+    THROW;
+END CATCH;
+"@
 
     $executionOutput = Invoke-SqlQuery -Query $transactionSql -Server $Server -Database $Database
-    Write-Host 'Real execution completed successfully.'
+    $executionText = $executionOutput | Out-String
+    if ($executionText -notmatch 'COMMIT_PROVEN=YES') {
+        throw 'Reset transaction completed without provable COMMIT evidence.'
+    }
     $executionOutput | ForEach-Object { Write-Host $_ }
+    Write-Host 'EXECUTE_RESULT=COMMITTED'
+    Write-Host 'Real execution completed successfully after proven COMMIT.'
     exit 0
 }
 

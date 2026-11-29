@@ -283,9 +283,11 @@ public sealed class SettingsService : ISettingsService
                 logger.LogError("TestDataReset execute stage failed. CorrelationId={CorrelationId}; Stage={Stage}; FailureCode={FailureCode}; DatabaseName={DatabaseName}", correlationId, "EXECUTE", executeResult.FailureCode, ApprovedDatabaseName);
                 return new TestDataResetExecutionResultDto(
                     false,
-                    "تعذر إكمال تنظيف بيانات الاختبار. لم يتم اعتماد العملية كمكتملة.",
+                    "تعذر إكمال تنظيف بيانات الاختبار بسبب فشل التنفيذ أو SQL. لم تُعتمد العملية ولم يبدأ التحقق النهائي.",
                     ApprovedDatabaseName,
-                    executeResult.StdErr,
+                    string.IsNullOrWhiteSpace(executeResult.StdErr)
+                        ? TruncateForSummary(executeResult.StdOut)
+                        : TruncateForSummary(executeResult.StdErr),
                     FailureStage: executeResult.FailureStage,
                     FailureCode: executeResult.FailureCode,
                     CorrelationId: correlationId,
@@ -539,12 +541,16 @@ public sealed class SettingsService : ISettingsService
                 return new ResetScriptExecutionResult(false, exitCode, scriptPath, workingDirectory, manifestPath, dependencyGraphPath, stdout, stderr, failureStage, failureCode, correlationId, DateTimeOffset.UtcNow);
             }
 
-            if (exitCode != 0)
+            var sqlFailureOutput = ContainsSqlFailureOutput(stdout, stderr);
+            if (exitCode != 0 || sqlFailureOutput)
             {
                 failureStage = "PROCESS_EXITED";
-                failureCode = "PROCESS_EXIT_NONZERO";
-                WriteResetLogStage(logPath, correlationId, "FAILED", databaseName, scriptPath, workingDirectory, mode, processId, exitCode, failureStage, failureCode, startTime, DateTimeOffset.UtcNow, stdout, stderr, "Process exited with a non-zero code.");
-                return new ResetScriptExecutionResult(false, exitCode, scriptPath, workingDirectory, manifestPath, dependencyGraphPath, stdout, stderr, failureStage, failureCode, correlationId, DateTimeOffset.UtcNow);
+                failureCode = exitCode != 0 ? "PROCESS_EXIT_NONZERO" : "SQL_ERROR_OUTPUT_WITH_ZERO_EXIT";
+                var failureDetails = sqlFailureOutput
+                    ? "SQL error markers were detected even though the process exit may be zero."
+                    : "Process exited with a non-zero code.";
+                WriteResetLogStage(logPath, correlationId, "FAILED", databaseName, scriptPath, workingDirectory, mode, processId, exitCode, failureStage, failureCode, startTime, DateTimeOffset.UtcNow, stdout, stderr, failureDetails);
+                return new ResetScriptExecutionResult(false, exitCode, scriptPath, workingDirectory, manifestPath, dependencyGraphPath, stdout, string.IsNullOrWhiteSpace(stderr) ? failureDetails : stderr, failureStage, failureCode, correlationId, DateTimeOffset.UtcNow);
             }
 
             WriteResetLogStage(logPath, correlationId, "COMPLETE", databaseName, scriptPath, workingDirectory, mode, processId, exitCode, failureStage: "NONE", failureCode: "NONE", startTime, DateTimeOffset.UtcNow, stdout, stderr, "Process completed successfully.");
@@ -738,6 +744,14 @@ public sealed class SettingsService : ISettingsService
         }
 
         return (true, 0, "Verify contract satisfied.");
+    }
+
+    private static bool ContainsSqlFailureOutput(string? stdout, string? stderr)
+    {
+        var output = (stdout ?? string.Empty) + "\n" + (stderr ?? string.Empty);
+        return Regex.IsMatch(output, @"(?m)^\s*Msg\s+\d+\s*,")
+            || output.Contains("Sqlcmd: Error:", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("sqlcmd failed:", StringComparison.OrdinalIgnoreCase);
     }
 
     private static long ParseLong(string value)

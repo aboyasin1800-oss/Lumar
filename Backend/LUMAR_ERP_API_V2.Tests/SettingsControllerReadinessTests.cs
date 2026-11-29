@@ -281,6 +281,40 @@ public sealed class SettingsControllerReadinessTests
     }
 
     [Fact]
+    public async Task ExecuteTestDataResetAsync_WhenSqlErrorIsWrittenWithZeroExitCode_FailsBeforeVerify()
+    {
+        var processStarts = 0;
+        var service = new SettingsService(
+            new FakeSettingsRepository(),
+            new ConfigurationBuilder().AddInMemoryCollection().Build(),
+            new FakeOptionsMonitor<WhatsAppOptions>(new WhatsAppOptions()),
+            new FakeWhatsAppSettingsStore(),
+            NullLogger<SettingsService>.Instance,
+            new HttpContextAccessor(),
+            _ =>
+            {
+                processStarts++;
+                return Process.Start(new ProcessStartInfo
+                {
+                    FileName = "cmd.exe",
+                    Arguments = "/c echo Msg 547, Level 16, State 0, Server TEST, Line 1& echo The DELETE statement conflicted with a foreign key constraint.& exit /b 0",
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                });
+            });
+
+        var result = await service.ExecuteTestDataResetAsync(CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal("SQL_ERROR_OUTPUT_WITH_ZERO_EXIT", result.FailureCode);
+        Assert.Equal("PROCESS_EXITED", result.FailureStage);
+        Assert.Equal(1, processStarts);
+        Assert.Contains("فشل التنفيذ أو SQL", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ExecuteTestDataResetAsync_WhenProcessTimesOut_RecordsTimeout()
     {
         var repo = new FakeSettingsRepository();
