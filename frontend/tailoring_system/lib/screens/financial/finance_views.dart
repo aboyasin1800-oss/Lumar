@@ -154,6 +154,11 @@ class _FinanceStatisticsTab extends StatelessWidget {
         Icons.person_search_outlined
       ),
       (
+        'متبقي الطلبات المفتوحة',
+        _money.format(provider.financialStatements?.balanceSheet.openOrdersRemaining ?? 0),
+        Icons.assignment_outlined
+      ),
+      (
         'النقدية الحالية',
         _money.format(dashboard.cashBalance),
         Icons.account_balance_wallet_outlined
@@ -380,6 +385,10 @@ class _FinancialStatementsTabsState extends State<_FinancialStatementsTabs> {
                       (
                         'الحسابات المدينة',
                         statements.balanceSheet.accountsReceivable
+                      ),
+                      (
+                        'متبقي الطلبات المفتوحة',
+                        statements.balanceSheet.openOrdersRemaining
                       ),
                       ('قيمة المخزون', statements.balanceSheet.inventoryValue),
                       ('حقوق الملكية', statements.balanceSheet.equity),

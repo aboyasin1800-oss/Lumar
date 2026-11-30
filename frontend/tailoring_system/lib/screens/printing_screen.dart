@@ -52,32 +52,99 @@ class _PrintingCenterScreenState extends State<PrintingCenterScreen>
 
   late final TabController _tabController;
   int _activeTabIndex = 0;
-  Future<List<_FabricRollLabel>>? _fabricLabelsCache;
-  final TextEditingController _searchController = TextEditingController();
+  final _cards = GlobalKey<_MeasurementCardsTabState>();
+  final _receipts = GlobalKey<_TailoringOrdersPrintingTabState>();
+  final _invoices = GlobalKey<_TailoringOrdersPrintingTabState>();
+  final _labels = GlobalKey<_FabricRollLabelsTabState>();
+  final _started = <int>{};
+  final _ready = <int>{};
+  final _busy = <int>{};
+  final _failed = <int>{};
+  Future<List<_OrderSummary>>? _orders;
+  bool _prefetchStarted = false;
+
+  Future<List<_OrderSummary>> _sharedOrders() => _orders ??= _readOrders().onError((error, stack) {
+    _orders = null;
+    Error.throwWithStackTrace(error!, stack);
+  });
+
+  Future<List<_OrderSummary>> _readOrders() async {
+    final headers = {'Accept':'application/json', if (widget.auth.token?.isNotEmpty == true) 'Authorization':'Bearer ${widget.auth.token}'};
+    final responses = await Future.wait(['customers','orders'].map((path) => http.get(Uri.parse('$_baseUrl/$path'), headers: headers).timeout(const Duration(seconds: 20))));
+    List<Map<String,dynamic>> rows(http.Response response) {
+      if (response.statusCode < 200 || response.statusCode >= 300) throw StateError('تعذر تحميل بيانات الطلبات');
+      return (jsonDecode(response.body) as List).cast<Map<String,dynamic>>();
+    }
+    final customers = {for (final row in rows(responses.first)) if (row['customerId'] is num) (row['customerId'] as num).toInt(): _CustomerSnapshot(name: (row['customerName'] ?? '').toString(), phone: (row['phoneNumber'] ?? '').toString())};
+    return rows(responses.last).map((row) => _OrderSummary.fromJson(row, customers)).toList();
+  }
 
   @override
   void initState() {
     super.initState();
     _activeTabIndex = widget.initialTabIndex.clamp(0, 4);
+    _started.add(_activeTabIndex);
+    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _load(_activeTabIndex); });
     _tabController =
         TabController(length: 5, initialIndex: _activeTabIndex, vsync: this);
     _tabController.addListener(() {
       if (_tabController.indexIsChanging) return;
       if (_activeTabIndex == _tabController.index) return;
       setState(() => _activeTabIndex = _tabController.index);
+      if (!_ready.contains(_activeTabIndex) && !_busy.contains(_activeTabIndex)) {
+        unawaited(_load(_activeTabIndex));
+      }
     });
   }
 
   @override
   void dispose() {
     _tabController.dispose();
-    _searchController.dispose();
     super.dispose();
   }
 
-  Future<void> _refresh() async {
-    setState(() {});
+  Future<void> _refresh() => _load(_activeTabIndex, refresh: true);
+
+  Future<void> _load(int index, {bool refresh = false}) async {
+    if (!mounted || !_busy.add(index)) return;
+    final needsMount = !_started.contains(index);
+    setState(() { _started.add(index); _failed.remove(index); });
+    try {
+      if (needsMount) await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      if (refresh && const {0,1,3}.contains(index) && !_busy.any((other) => other != index && const {0,1,3}.contains(other))) _orders = null;
+      switch(index) {
+        case 0: await _cards.currentState!._loadMeasurementData();
+        case 1: await _receipts.currentState!._load();
+        case 3: await _invoices.currentState!._load();
+        case 4: await _labels.currentState!._refreshLabels();
+      }
+      if (!mounted) return;
+      setState(() => _ready.add(index));
+      if (!_prefetchStarted) {
+        _prefetchStarted = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          for (final next in const [0,1,3,4]) {
+            if (!mounted) return;
+            if (next != index && !_ready.contains(next)) await _load(next);
+          }
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _failed.add(index));
+      if (mounted && !_prefetchStarted && !_started.contains(_activeTabIndex)) {
+        unawaited(_load(_activeTabIndex));
+      }
+    } finally { _busy.remove(index); }
   }
+
+  Widget _page(int index, Widget child) => Column(children: [
+    if (_failed.contains(index)) TextButton.icon(onPressed: () => _load(index, refresh: true), icon: const Icon(Icons.refresh), label: const Text('تعذر تحميل البيانات. إعادة المحاولة')),
+    Expanded(child: Stack(fit: StackFit.expand, children: [
+      if (_started.contains(index)) Offstage(offstage: !_ready.contains(index), child: child),
+      if (!_ready.contains(index) && !_failed.contains(index)) const Center(child: CircularProgressIndicator()),
+    ])),
+  ]);
 
   @override
   Widget build(BuildContext context) {
@@ -130,10 +197,10 @@ class _PrintingCenterScreenState extends State<PrintingCenterScreen>
             ),
             const SizedBox(height: 7),
             Expanded(
-              child: TabBarView(
-                controller: _tabController,
+              child: IndexedStack(
+                index: _activeTabIndex,
                 children: [
-                  _MeasurementCardsTab(
+                  _page(0, _MeasurementCardsTab(key: _cards, sharedOrders: _sharedOrders,
                     active: _activeTabIndex == 0,
                     orders: const <_OrderSummary>[],
                     header: const _MeasurementHeaderSettings(
@@ -146,20 +213,19 @@ class _PrintingCenterScreenState extends State<PrintingCenterScreen>
                     baseUrl: _baseUrl,
                     auth: widget.auth,
                     onRefresh: _refresh,
-                  ),
-                  _TailoringOrdersPrintingTab(
+                  )),
+                  _page(1, _TailoringOrdersPrintingTab(key: _receipts, sharedOrders: _sharedOrders,
                       baseUrl: _baseUrl,
                       auth: widget.auth,
-                      finalInvoice: false),
+                      finalInvoice: false)),
                   const _PlaceholderTab(
                       title: 'طباعة سندات القبض',
                       subtitle: 'سيتم تنفيذها في المرحلة القادمة.'),
-                  _TailoringOrdersPrintingTab(
-                      baseUrl: _baseUrl, auth: widget.auth, finalInvoice: true),
-                  _FabricRollLabelsTab(
+                    _page(3, _TailoringOrdersPrintingTab(key: _invoices, sharedOrders: _sharedOrders,
+                      baseUrl: _baseUrl, auth: widget.auth, finalInvoice: true)),
+                    _page(4, _FabricRollLabelsTab(key: _labels,
                       baseUrl: _baseUrl,
-                      auth: widget.auth,
-                      cachedLabels: _fabricLabelsCache),
+                      auth: widget.auth)),
                 ],
               ),
             ),
@@ -172,6 +238,7 @@ class _PrintingCenterScreenState extends State<PrintingCenterScreen>
 
 class _MeasurementCardsTab extends StatefulWidget {
   const _MeasurementCardsTab({
+    super.key, required this.sharedOrders,
     required this.active,
     required this.orders,
     required this.header,
@@ -186,6 +253,7 @@ class _MeasurementCardsTab extends StatefulWidget {
   final String baseUrl;
   final AuthState auth;
   final Future<void> Function() onRefresh;
+  final Future<List<_OrderSummary>> Function() sharedOrders;
 
   @override
   State<_MeasurementCardsTab> createState() => _MeasurementCardsTabState();
@@ -224,49 +292,12 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
   void _startLazyLoad() {
     if (!widget.active || _startedLazyLoad) return;
     _startedLazyLoad = true;
-    _loadMeasurementData();
+    _restorePendingBulk();
   }
 
   Future<void> _loadMeasurementData() async {
     if (!mounted) return;
     try {
-      final customersResponse = await http
-          .get(Uri.parse('${widget.baseUrl}/customers'), headers: _authHeaders);
-      final customers = <int, _CustomerSnapshot>{};
-      if (customersResponse.statusCode >= 200 &&
-          customersResponse.statusCode < 300) {
-        final body = jsonDecode(customersResponse.body);
-        if (body is List) {
-          for (final item in body.whereType<Map<String, dynamic>>()) {
-            final id = (item['customerId'] as num?)?.toInt() ?? 0;
-            if (id > 0)
-              customers[id] = _CustomerSnapshot(
-                  name: (item['customerName'] ?? '').toString(),
-                  phone: (item['phoneNumber'] ?? '').toString());
-          }
-        }
-      }
-      final responses = await Future.wait([
-        http.get(Uri.parse('${widget.baseUrl}/orders'), headers: _authHeaders),
-        http.get(Uri.parse('${widget.baseUrl}/production/readymade-orders'),
-            headers: _authHeaders),
-      ]);
-      final ordersResponse = responses[0];
-      final readyOrdersResponse = responses[1];
-      final orderList = <_OrderSummary>[];
-      if (ordersResponse.statusCode >= 200 && ordersResponse.statusCode < 300) {
-        orderList.addAll((jsonDecode(ordersResponse.body) as List)
-            .whereType<Map<String, dynamic>>()
-            .map((entry) => _OrderSummary.fromJson(entry, customers)));
-      }
-      if (readyOrdersResponse.statusCode >= 200 &&
-          readyOrdersResponse.statusCode < 300) {
-        orderList.addAll((jsonDecode(readyOrdersResponse.body) as List)
-            .whereType<Map<String, dynamic>>()
-            .map(_OrderSummary.fromReadyMadeJson));
-      }
-      orderList.sort((a, b) => b.orderDate.compareTo(a.orderDate));
-
       final headerKeys = <String>[
         'MeasurementCardHeaderImage',
         'MeasurementCardHeaderUseImage',
@@ -275,13 +306,16 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
         'MeasurementCardPhone1',
         'MeasurementCardPhone2'
       ];
-      final headerResponses = await Future.wait(headerKeys.map((key) => http.get(
+      final (orders, readyOrdersResponse, headerResponses, _) = await (widget.sharedOrders(), http.get(Uri.parse('${widget.baseUrl}/production/readymade-orders'), headers: _authHeaders).timeout(const Duration(seconds: 20)), Future.wait(headerKeys.map((key) => http.get(
           Uri.parse(
               '${widget.baseUrl}/settings/by-key/${Uri.encodeComponent(key)}'),
-          headers: _authHeaders)));
+            headers: _authHeaders).timeout(const Duration(seconds: 20)))), _refreshUnprintedSummary(propagate: true)).wait;
+          if (readyOrdersResponse.statusCode != 200) throw StateError('تعذر تحميل طلبات الجاهز');
+          final orderList = [...orders, ...(jsonDecode(readyOrdersResponse.body) as List).cast<Map<String,dynamic>>().map(_OrderSummary.fromReadyMadeJson)]..sort((a,b) => b.orderDate.compareTo(a.orderDate));
       final entries = <String, String>{};
       for (var i = 0; i < headerKeys.length; i++) {
         final response = headerResponses[i];
+        if (response.statusCode != 404 && (response.statusCode < 200 || response.statusCode >= 300)) throw StateError('تعذر تحميل رأس البطاقة');
         if (response.statusCode >= 200 && response.statusCode < 300) {
           final decoded = jsonDecode(response.body);
           if (decoded is Map<String, dynamic>)
@@ -305,14 +339,7 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
         _orders = orderList;
         _header = header;
       });
-      await _refreshUnprintedSummary();
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _orders = const [];
-        _allUnprintedCards = 0;
-      });
-    }
+    } catch (_) { rethrow; }
   }
 
   @override
@@ -320,7 +347,6 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _startLazyLoad();
-      _restorePendingBulk();
     });
   }
 
@@ -503,7 +529,7 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _refreshUnprintedSummary() async {
+  Future<void> _refreshUnprintedSummary({bool propagate = false}) async {
     if (_loadingUnprintedSummary) return;
     setState(() => _loadingUnprintedSummary = true);
 
@@ -511,7 +537,7 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
       final response = await http.get(
         Uri.parse('${widget.baseUrl}/printing/measurement-card-status-summary'),
         headers: _authHeaders,
-      );
+      ).timeout(const Duration(seconds: 20));
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw Exception(_readApiError(response));
       }
@@ -527,13 +553,7 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
         _unprintedByType = types;
       });
     } catch (_) {
-      if (mounted) {
-        setState(() {
-          _allPrintedCards = 0;
-          _allUnprintedCards = 0;
-          _unprintedByType = const [];
-        });
-      }
+      if (propagate) rethrow;
     } finally {
       if (mounted) setState(() => _loadingUnprintedSummary = false);
     }
@@ -825,7 +845,14 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
 
     return await showDialog<bool>(
           context: context,
-          builder: (dialogContext) => AlertDialog(
+          builder: (dialogContext) => CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+                  FocusScope.of(dialogContext).nextFocus(),
+              const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+                  FocusScope.of(dialogContext).previousFocus(),
+            },
+            child: AlertDialog(
             title: const Text('إعادة الطباعة'),
             content: Text(
               'هذه البطاقة مطبوعة سابقاً. هل تريد إعادة طباعتها؟\n\n'
@@ -837,10 +864,12 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
                 child: const Text('إلغاء'),
               ),
               FilledButton(
+                autofocus: true,
                 onPressed: () => Navigator.of(dialogContext).pop(true),
                 child: const Text('متابعة'),
               ),
             ],
+          ),
           ),
         ) ??
         false;
@@ -2870,7 +2899,8 @@ class _MeasurementCardPdfGenerator {
 
 class _TailoringOrdersPrintingTab extends StatefulWidget {
   const _TailoringOrdersPrintingTab(
-      {required this.baseUrl, required this.auth, required this.finalInvoice});
+      {super.key, required this.sharedOrders, required this.baseUrl, required this.auth, required this.finalInvoice});
+    final Future<List<_OrderSummary>> Function() sharedOrders;
   final String baseUrl;
   final AuthState auth;
   final bool finalInvoice;
@@ -2885,65 +2915,21 @@ class _TailoringOrdersPrintingTabState
   final TextEditingController _search = TextEditingController();
   Future<List<_OrderSummary>>? _future;
 
-  Map<String, String> get _headers {
-    final token = widget.auth.token;
-    return {
-      'Accept': 'application/json',
-      if (token != null && token.trim().isNotEmpty)
-        'Authorization': 'Bearer ${token.trim()}',
-    };
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
   @override
   void dispose() {
     _search.dispose();
     super.dispose();
   }
 
-  void _load() {
-    setState(() {
-      _future = _fetch();
-    });
-  }
-
-  Future<List<_OrderSummary>> _fetch() async {
-    final customersResponse = await http
-        .get(Uri.parse('${widget.baseUrl}/customers'), headers: _headers);
-    final customers = <int, _CustomerSnapshot>{};
-    if (customersResponse.statusCode >= 200 &&
-        customersResponse.statusCode < 300) {
-      final body = jsonDecode(customersResponse.body);
-      if (body is List) {
-        for (final item in body.whereType<Map<String, dynamic>>()) {
-          final id = (item['customerId'] as num?)?.toInt() ?? 0;
-          if (id > 0) {
-            customers[id] = _CustomerSnapshot(
-                name: (item['customerName'] ?? '').toString(),
-                phone: (item['phoneNumber'] ?? '').toString());
-          }
-        }
-      }
-    }
-    final response = await http.get(Uri.parse('${widget.baseUrl}/orders'),
-        headers: _headers);
-    if (response.statusCode < 200 || response.statusCode >= 300)
-      throw StateError('تعذر تحميل الطلبات.');
-    final entries = (jsonDecode(response.body) as List)
-        .whereType<Map<String, dynamic>>()
-        .map((json) => _OrderSummary.fromJson(json, customers))
+  Future<void> _load() async {
+    final entries = (await widget.sharedOrders())
         .where((order) => !order.isReadyMade)
         .where((order) {
       if (!widget.finalInvoice) return true;
       return order.orderStatus.toLowerCase() == 'delivered';
     }).toList()
       ..sort((a, b) => b.orderDate.compareTo(a.orderDate));
-    return entries;
+    if (mounted) setState(() { _future = Future.value(entries); });
   }
 
   @override
@@ -2961,7 +2947,7 @@ class _TailoringOrdersPrintingTabState
           child: FutureBuilder<List<_OrderSummary>>(
               future: _future,
               builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting)
+                if (!snapshot.hasData && snapshot.connectionState == ConnectionState.waiting)
                   return const Center(child: CircularProgressIndicator());
                 if (snapshot.hasError)
                   return Center(child: Text('تعذر تحميل الطلبات المحفوظة.'));
@@ -3072,11 +3058,10 @@ class _PlaceholderTab extends StatelessWidget {
 
 class _FabricRollLabelsTab extends StatefulWidget {
   const _FabricRollLabelsTab(
-      {required this.baseUrl, required this.auth, this.cachedLabels});
+      {super.key, required this.baseUrl, required this.auth});
 
   final String baseUrl;
   final AuthState auth;
-  final Future<List<_FabricRollLabel>>? cachedLabels;
 
   @override
   State<_FabricRollLabelsTab> createState() => _FabricRollLabelsTabState();
@@ -3099,7 +3084,12 @@ class _FabricRollLabelsTabState extends State<_FabricRollLabelsTab> {
         TextEditingController(text: _labelWidthMm.toStringAsFixed(0));
     _heightController =
         TextEditingController(text: _labelHeightMm.toStringAsFixed(0));
-    _labels = widget.cachedLabels ?? _loadLabels();
+  }
+
+  Future<void> _refreshLabels() async {
+    final query = _searchController.text.trim();
+    final rows = await _loadLabels(catalogNumber: query, fabricCode: query);
+    if (mounted) setState(() { _labels = Future.value(rows); });
   }
 
   @override
@@ -3135,12 +3125,12 @@ class _FabricRollLabelsTabState extends State<_FabricRollLabelsTab> {
     }
     final uri = Uri.parse(
         '${widget.baseUrl}/inventory/fabric-roll-labels${query.isEmpty ? '' : '?${query.join('&')}'}');
-    final response = await http.get(uri, headers: _headers);
+    final response = await http.get(uri, headers: _headers).timeout(const Duration(seconds: 20));
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception('تعذر تحميل ملصقات الرولات.');
     }
     final decoded = jsonDecode(response.body);
-    if (decoded is! List) return const <_FabricRollLabel>[];
+    if (decoded is! List) throw const FormatException('استجابة الملصقات غير صالحة');
     return decoded
         .cast<Map<String, dynamic>>()
         .map(_FabricRollLabel.fromJson)
@@ -3269,7 +3259,14 @@ class _FabricRollLabelsTabState extends State<_FabricRollLabelsTab> {
         builder: (dialogContext) {
           final isLight =
               Theme.of(dialogContext).brightness == Brightness.light;
-          return AlertDialog(
+          return CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+                  FocusScope.of(dialogContext).nextFocus(),
+              const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+                  FocusScope.of(dialogContext).previousFocus(),
+            },
+            child: AlertDialog(
             backgroundColor:
                 isLight ? const Color(0xFFFFFFFF) : UiPalette.surfaceCard,
             title: const Text('إعادة الطباعة'),
@@ -3279,9 +3276,11 @@ class _FabricRollLabelsTabState extends State<_FabricRollLabelsTab> {
                   onPressed: () => Navigator.of(dialogContext).pop(false),
                   child: const Text('إلغاء')),
               FilledButton(
+                  autofocus: true,
                   onPressed: () => Navigator.of(dialogContext).pop(true),
                   child: const Text('إعادة الطباعة')),
             ],
+          ),
           );
         },
       );

@@ -63,6 +63,47 @@ DateTime calculateDeliveryDateFromDays(int days, {DateTime? base}) {
 final ValueNotifier<SalesViewMode> salesViewModeNotifier =
     ValueNotifier<SalesViewMode>(SalesViewMode.all);
 
+class _PieceFocusNodes {
+  _PieceFocusNodes(int pieceIndex)
+      : pieceType = FocusNode(debugLabel: 'sales-piece-type-$pieceIndex'),
+        fabricCode = FocusNode(debugLabel: 'sales-piece-fabricCode-$pieceIndex'),
+        quantity = FocusNode(debugLabel: 'sales-piece-quantity-$pieceIndex'),
+        measurements =
+            FocusNode(debugLabel: 'sales-edit-measurements-$pieceIndex'),
+        request1 = FocusNode(debugLabel: 'sales-piece-notes1-$pieceIndex'),
+        request2 = FocusNode(debugLabel: 'sales-piece-notes2-$pieceIndex'),
+        request3 = FocusNode(
+            debugLabel: 'sales-piece-specialRequests-$pieceIndex') {
+    pieceType.addListener(_openPieceTypeMenuWhenFocused);
+  }
+
+  final FocusNode pieceType;
+  final FocusNode fabricCode;
+  final FocusNode quantity;
+  final FocusNode measurements;
+  final FocusNode request1;
+  final FocusNode request2;
+  final FocusNode request3;
+  final MenuController pieceTypeMenu = MenuController();
+
+  void _openPieceTypeMenuWhenFocused() {
+    if (pieceType.hasFocus && !pieceTypeMenu.isOpen) {
+      pieceTypeMenu.open();
+    }
+  }
+
+  void dispose() {
+    pieceType.removeListener(_openPieceTypeMenuWhenFocused);
+    pieceType.dispose();
+    fabricCode.dispose();
+    quantity.dispose();
+    measurements.dispose();
+    request1.dispose();
+    request2.dispose();
+    request3.dispose();
+  }
+}
+
 class SalesScreen extends StatefulWidget {
   const SalesScreen({super.key, this.editOrderId});
 
@@ -194,6 +235,20 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   final deliveryDaysController = TextEditingController();
   final profitPercentageController = TextEditingController();
   final profitAmountController = TextEditingController();
+  final FocusNode phoneFocusNode =
+      FocusNode(debugLabel: 'sales-field-رقم الهاتف');
+  final FocusNode deliveryDaysFocusNode =
+      FocusNode(debugLabel: 'sales-field-عدد أيام الاستلام');
+  final FocusNode deliveryDateFocusNode =
+      FocusNode(debugLabel: 'sales-field-تاريخ الاستلام YYYY-MM-DD');
+  final FocusNode saveOrderFocusNode =
+      FocusNode(debugLabel: 'sales-save-order');
+  final FocusNode newOrderFocusNode =
+      FocusNode(debugLabel: 'sales-new-order');
+  final List<_PieceFocusNodes> _pieceFocusNodes = [_PieceFocusNodes(0)];
+  final Set<int> _activePieceIndices = {0};
+  bool _phoneSearchInFlight = false;
+  bool _saveConfirmationOpen = false;
   final List<String> pieceTypes = [_defaultPieceType];
   final Map<String, Map<String, String>> measurementValuesByType = {};
   final Map<String, List<String>> _officialMeasurementFieldsByType = {};
@@ -326,6 +381,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     }
 
     _clearCurrentSession();
+    _activePieceIndices.addAll(List<int>.generate(piecesCount, (index) => index));
     _editVersion = snapshot['version']?.toString();
     _editCanAddPiece = snapshot['canAddPiece'] == true;
     _initialEditDeliveryDate = _dateOnly(order['deliveryDate']?.toString());
@@ -667,8 +723,25 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _searchCustomerAndNextFocus(String term) async {
-    await searchCustomerByTerm(term);
-    if (mounted) FocusScope.of(context).nextFocus();
+    if (_phoneSearchInFlight) return;
+    _phoneSearchInFlight = true;
+    try {
+      await searchCustomerByTerm(term);
+      if (!mounted ||
+          !customerFound ||
+          currentCustomerPhone.trim() != phoneController.text.trim()) {
+        return;
+      }
+      _requestFocusAfterFrame(_pieceFocusNodes.first.pieceType);
+    } finally {
+      _phoneSearchInFlight = false;
+    }
+  }
+
+  void _requestFocusAfterFrame(FocusNode focusNode) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && focusNode.context != null) focusNode.requestFocus();
+    });
   }
 
   Future<void> saveOrder() async {
@@ -731,7 +804,60 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       if (saveState == SalesSaveState.saving) {
         saveState = SalesSaveState.draft;
       }
-      if (mounted) setState(() {});
+      if (mounted) {
+        setState(() {});
+        if (saveState == SalesSaveState.savedLocked) {
+          _requestFocusAfterFrame(newOrderFocusNode);
+        }
+      }
+    }
+  }
+
+  Future<bool> _confirmAndSaveOrder() async {
+    if (_savingOrder || _saveConfirmationOpen) return false;
+    _saveConfirmationOpen = true;
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        barrierDismissible: true,
+        builder: (dialogContext) => Shortcuts(
+          shortcuts: const <ShortcutActivator, Intent>{
+            SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
+          },
+          child: Actions(
+            actions: <Type, Action<Intent>>{
+              DismissIntent: CallbackAction<DismissIntent>(
+                onInvoke: (_) {
+                  Navigator.of(dialogContext).pop(false);
+                  return null;
+                },
+              ),
+            },
+            child: AlertDialog(
+              title: const Text('تأكيد حفظ الطلب'),
+              content: const Text('هل تريد حفظ الطلب؟'),
+              actions: [
+                TextButton(
+                  key: const ValueKey('sales-confirm-no'),
+                  onPressed: () => Navigator.of(dialogContext).pop(false),
+                  child: const Text('لا'),
+                ),
+                FilledButton(
+                  key: const ValueKey('sales-confirm-yes'),
+                  autofocus: true,
+                  onPressed: () => Navigator.of(dialogContext).pop(true),
+                  child: const Text('نعم'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (confirmed != true || !mounted) return false;
+      await saveOrder();
+      return true;
+    } finally {
+      _saveConfirmationOpen = false;
     }
   }
 
@@ -1481,6 +1607,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       _pieceIdsByIndex.add(null);
       _addOperationIdsByIndex.add(null);
       _pieceRevisions.add(ValueNotifier<int>(0));
+      _pieceFocusNodes.add(_PieceFocusNodes(pieceTypes.length - 1));
+      _activePieceIndices.add(pieceTypes.length - 1);
       quantityControllers.add(TextEditingController(text: '1'));
       fabricCodeControllers.add(TextEditingController());
       fabricTypeControllers.add(TextEditingController());
@@ -1534,6 +1662,11 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         revision.dispose();
       }
       _pieceRevisions.removeRange(piecesCount, _pieceRevisions.length);
+      for (final focusNodes in _pieceFocusNodes.sublist(piecesCount)) {
+        focusNodes.dispose();
+      }
+      _pieceFocusNodes.removeRange(piecesCount, _pieceFocusNodes.length);
+      _activePieceIndices.removeWhere((index) => index >= piecesCount);
     }
   }
 
@@ -2136,6 +2269,14 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     ]) {
       controller.dispose();
     }
+    phoneFocusNode.dispose();
+    deliveryDaysFocusNode.dispose();
+    deliveryDateFocusNode.dispose();
+    saveOrderFocusNode.dispose();
+    newOrderFocusNode.dispose();
+    for (final focusNodes in _pieceFocusNodes) {
+      focusNodes.dispose();
+    }
     salesViewModeNotifier.removeListener(_handleSalesViewModeChanged);
     for (final controllers in [
       quantityControllers,
@@ -2503,6 +2644,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                   : 'الطلب $savedOrderNumber قيد التعديل الآمن',
             ),
             trailing: FilledButton.icon(
+              key: const ValueKey('sales-new-order'),
+              focusNode: newOrderFocusNode,
               onPressed: _startNewSession,
               icon: const Icon(Icons.add),
               label: const Text('طلب جديد'),
@@ -2527,6 +2670,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
           width: double.infinity,
           height: 46,
           child: FilledButton(
+            key: const ValueKey('sales-save-order'),
+            focusNode: saveOrderFocusNode,
             style: FilledButton.styleFrom(
               backgroundColor: const Color.fromARGB(255, 2, 225, 180),
               foregroundColor: const Color.fromARGB(255, 0, 0, 0),
@@ -2535,7 +2680,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                 borderRadius: BorderRadius.circular(5),
               ),
             ),
-            onPressed: _savingOrder ? null : saveOrder,
+            onPressed: _savingOrder ? null : _confirmAndSaveOrder,
             child: _savingOrder
                 ? SizedBox.square(
                     dimension: 18,
@@ -2577,6 +2722,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       _receiptPrintSucceededForSession = false;
     });
     loadMeasurementPreview();
+    _requestFocusAfterFrame(phoneFocusNode);
     _showMessage(archived ? 'حُفظت الجلسة الحالية كمسودة محلية.' : 'طلب جديد.');
   }
 
@@ -2651,6 +2797,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     currentCustomerCode = '';
     currentCustomerPhone = '';
     piecesCount = 1;
+    _activePieceIndices
+      ..clear()
+      ..add(0);
     _pieceIdsByIndex
       ..clear()
       ..add(null);
@@ -3039,6 +3188,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
             ]),
             const SizedBox(height: 8),
             _customerField(context, 'رقم الهاتف', phoneController,
+                focusNode: phoneFocusNode,
                 readOnly: _isTailoringEdit,
                 onEditingComplete: () =>
                     _searchCustomerAndNextFocus(phoneController.text.trim())),
@@ -3082,9 +3232,12 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                     context,
                     'عدد أيام الاستلام',
                     deliveryDaysController,
+                    focusNode: deliveryDaysFocusNode,
                     keyboardType: TextInputType.number,
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     onChanged: _applyDeliveryDaysShortcut,
+                    onEditingComplete: () =>
+                        _requestFocusAfterFrame(deliveryDateFocusNode),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -3093,8 +3246,10 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                     context,
                     'تاريخ الاستلام YYYY-MM-DD',
                     deliveryDateController,
+                    focusNode: deliveryDateFocusNode,
                     keyboardType: TextInputType.datetime,
                     onChanged: _syncDeliveryDaysFromDate,
+                    onEditingComplete: _advanceFromDeliveryDate,
                   ),
                 ),
               ],
@@ -3109,13 +3264,16 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       ValueChanged<String>? onChanged,
       VoidCallback? onEditingComplete,
       TextInputType? keyboardType,
-      List<TextInputFormatter>? inputFormatters}) {
+      List<TextInputFormatter>? inputFormatters,
+      FocusNode? focusNode}) {
     final theme = Theme.of(context);
     final colors = _colors(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: TextFormField(
+        key: ValueKey('sales-field-$label'),
         controller: controller,
+        focusNode: focusNode,
         readOnly: readOnly || !_draftEditable,
         onChanged: onChanged,
         onEditingComplete:
@@ -3168,12 +3326,16 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
 
   Future<void> _addPiece() async {
     if (!_draftEditable || (_isTailoringEdit && !_editCanAddPiece)) return;
+    late final int newPieceIndex;
     setState(() {
       piecesCount++;
       _syncPieceTypesWithCount();
+      newPieceIndex = piecesCount - 1;
+      _activePieceIndices.add(newPieceIndex);
     });
     _updateCurrentOrderPoints();
-    await loadMeasurementPreview(pieceIndex: piecesCount - 1);
+    _requestFocusAfterFrame(_pieceFocusNodes[newPieceIndex].pieceType);
+    await loadMeasurementPreview(pieceIndex: newPieceIndex);
   }
 
   Future<void> _removePiece(int pieceIndex) async {
@@ -3190,6 +3352,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
               onPressed: () => Navigator.pop(dialogContext, false),
               child: const Text('إلغاء')),
           FilledButton(
+              autofocus: true,
               onPressed: () => Navigator.pop(dialogContext, true),
               child: const Text('حذف')),
         ],
@@ -3218,6 +3381,13 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       pieceTypes.removeAt(pieceIndex);
       _pieceIdsByIndex.removeAt(pieceIndex);
       _addOperationIdsByIndex.removeAt(pieceIndex);
+      _pieceFocusNodes.removeAt(pieceIndex).dispose();
+      _activePieceIndices
+        ..remove(pieceIndex)
+        ..removeWhere((index) => index > pieceIndex)
+        ..addAll([
+          for (var index = pieceIndex; index < piecesCount - 1; index++) index,
+        ]);
       for (final controllers in [
         quantityControllers,
         fabricCodeControllers,
@@ -3288,6 +3458,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
             measurementValuesByType[_pieceMeasurementKey(pieceIndex)] = values,
       );
       await _calculateConsumption(pieceIndex);
+      if (_isCurrentDraft(epoch, pieceIndex) && mounted) {
+        _requestFocusAfterFrame(_pieceFocusNodes[pieceIndex].request1);
+      }
     }
   }
 
@@ -3493,48 +3666,82 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                     final row1Fields = <Widget>[
                       FocusTraversalOrder(
                         order: const NumericFocusOrder(1),
-                        child: Focus(
-                          onKeyEvent: (_, event) =>
-                              _moveToNextFieldOnEnter(context, event),
-                          child: DropdownButtonFormField<String>(
-                            initialValue: pieceType.isEmpty ||
-                                    !_pieceTypeOptions.contains(pieceType)
-                                ? null
-                                : pieceType,
-                            hint: const Text('اختر',
-                                style:
-                                    TextStyle(fontSize: _fieldLabelFontSize)),
-                            isExpanded: true,
-                            dropdownColor: colors.dropdownSurface,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                                fontSize: _fieldFontSize,
-                                color: colors.dropdownText),
-                            decoration: _pieceDecoration(context, 'نوع القطعة',
-                                contentPadding: row1ContentPadding),
-                            items: _pieceTypeOptions
-                                .map((type) => DropdownMenuItem(
-                                    value: type,
-                                    child: Text(type,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis)))
-                                .toList(),
-                            onChanged: _pieceCanEditDetails(pieceIndex)
-                                ? (value) async {
-                                    if (value == null) return;
-                                    _invalidatePricing(pieceIndex);
-                                    _updatePieceViewState(pieceIndex, () {
-                                      pieceTypes[pieceIndex] = value;
-                                    });
-                                    _selectPiece(pieceIndex);
-                                    await _loadExpectedLoyaltyPoints(
-                                        pieceIndex);
-                                    await loadMeasurementPreview(
-                                      pieceIndex: pieceIndex,
-                                      preserveExisting: false,
-                                    );
-                                  }
-                                : null,
+                        child: DropdownMenu<String>(
+                          key: ValueKey('sales-piece-type-$pieceIndex'),
+                          focusNode: _pieceFocusNodes[pieceIndex].pieceType,
+                          menuController:
+                              _pieceFocusNodes[pieceIndex].pieceTypeMenu,
+                          enabled: _pieceCanEditDetails(pieceIndex),
+                          initialSelection: pieceType.isEmpty ||
+                                  !_pieceTypeOptions.contains(pieceType)
+                              ? null
+                              : pieceType,
+                          hintText: 'اختر',
+                          selectOnly: true,
+                          requestFocusOnTap: true,
+                          expandedInsets: EdgeInsets.zero,
+                          textAlign: TextAlign.right,
+                          textStyle: theme.textTheme.bodySmall?.copyWith(
+                              fontSize: _fieldFontSize,
+                              color: colors.dropdownText),
+                          inputDecorationTheme: InputDecorationThemeData(
+                            labelStyle: TextStyle(
+                              fontSize: _fieldLabelFontSize,
+                              color: colors.labelText,
+                            ),
+                            filled: true,
+                            fillColor: colors.fieldSurface,
+                            isDense: true,
+                            contentPadding: row1ContentPadding,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(5),
+                              borderSide:
+                                  BorderSide(color: colors.normalBorder),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(5),
+                              borderSide:
+                                  BorderSide(color: colors.normalBorder),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(5),
+                              borderSide: BorderSide(
+                                  color: colors.focusedBorder, width: 1.5),
+                            ),
                           ),
+                          menuStyle: MenuStyle(
+                            backgroundColor:
+                                WidgetStatePropertyAll(colors.dropdownSurface),
+                          ),
+                          label: const Text('نوع القطعة'),
+                          dropdownMenuEntries: _pieceTypeOptions
+                              .map((type) => DropdownMenuEntry(
+                                    value: type,
+                                    label: type,
+                                  ))
+                              .toList(),
+                          onSelected: (value) async {
+                            if (value == null) return;
+                            final productTypeId = _productTypeIdsByType[
+                                _normalizePieceTypeKey(value)];
+                            if (productTypeId == null || productTypeId <= 0) {
+                              _showMessage('نوع القطعة غير مرتبط بمعرف رسمي.');
+                              return;
+                            }
+                            _activePieceIndices.add(pieceIndex);
+                            _invalidatePricing(pieceIndex);
+                            _updatePieceViewState(pieceIndex, () {
+                              pieceTypes[pieceIndex] = value;
+                            });
+                            _selectPiece(pieceIndex);
+                            _requestFocusAfterFrame(
+                                _pieceFocusNodes[pieceIndex].measurements);
+                            await _loadExpectedLoyaltyPoints(pieceIndex);
+                            await loadMeasurementPreview(
+                              pieceIndex: pieceIndex,
+                              preserveExisting: false,
+                            );
+                          },
                         ),
                       ),
                       FocusTraversalOrder(
@@ -3555,6 +3762,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                           pieceIndex: pieceIndex,
                           fieldKey: 'quantity',
                           contentPadding: row1ContentPadding,
+                          focusNode: _pieceFocusNodes[pieceIndex].quantity,
+                          onSubmitted: (_) =>
+                              _advanceFromQuantity(pieceIndex),
                           onChanged: (_) {
                             _invalidatePricing(pieceIndex);
                             _updateCurrentOrderPoints();
@@ -3573,6 +3783,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                           pieceIndex: pieceIndex,
                           fieldKey: 'fabricCode',
                           contentPadding: row1ContentPadding,
+                          focusNode: _pieceFocusNodes[pieceIndex].fabricCode,
+                          onSubmitted: (_) => _advanceFromFabric(pieceIndex),
                           onChanged: (_) async {
                             _invalidatePricing(pieceIndex);
                             _notifyPieceChanged(pieceIndex);
@@ -3607,6 +3819,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                               notes1Controllers[pieceIndex],
                               pieceIndex: pieceIndex,
                               fieldKey: 'notes1',
+                              focusNode: _pieceFocusNodes[pieceIndex].request1,
+                              onSubmitted: (_) => _requestFocusAfterFrame(
+                                  _pieceFocusNodes[pieceIndex].request2),
                               enabled: _pieceCanEditDetails(pieceIndex))),
                       FocusTraversalOrder(
                           order: const NumericFocusOrder(9),
@@ -3614,6 +3829,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                               notes2Controllers[pieceIndex],
                               pieceIndex: pieceIndex,
                               fieldKey: 'notes2',
+                              focusNode: _pieceFocusNodes[pieceIndex].request2,
+                              onSubmitted: (_) => _requestFocusAfterFrame(
+                                  _pieceFocusNodes[pieceIndex].request3),
                               enabled: _pieceCanEditDetails(pieceIndex))),
                       FocusTraversalOrder(
                           order: const NumericFocusOrder(10),
@@ -3621,6 +3839,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                               specialRequestsControllers[pieceIndex],
                               pieceIndex: pieceIndex,
                               fieldKey: 'specialRequests',
+                              focusNode: _pieceFocusNodes[pieceIndex].request3,
+                              onSubmitted: (_) =>
+                                  _advanceAfterPiece(pieceIndex),
                               enabled: _pieceCanEditDetails(pieceIndex))),
                       _legacyReadOnlyField(
                         context,
@@ -3640,6 +3861,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                         child: SizedBox(
                           height: 40,
                           child: FilledButton.icon(
+                            focusNode:
+                                _pieceFocusNodes[pieceIndex].measurements,
                             style: FilledButton.styleFrom(
                               backgroundColor:
                                   const Color.fromARGB(255, 2, 225, 180),
@@ -3790,6 +4013,48 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     );
   }
 
+  void _advanceFromFabric(int pieceIndex) {
+    if (fabricCodeControllers[pieceIndex].text.trim().isEmpty) {
+      _showMessage('أدخل كود القماش قبل المتابعة.');
+      _requestFocusAfterFrame(_pieceFocusNodes[pieceIndex].fabricCode);
+      return;
+    }
+    _requestFocusAfterFrame(_pieceFocusNodes[pieceIndex].quantity);
+  }
+
+  void _advanceFromQuantity(int pieceIndex) {
+    final quantity =
+        int.tryParse(quantityControllers[pieceIndex].text.trim());
+    if (quantity == null || quantity <= 0) {
+      _showMessage('أدخل عدد قطع صحيحاً قبل المتابعة.');
+      _requestFocusAfterFrame(_pieceFocusNodes[pieceIndex].quantity);
+      return;
+    }
+    _requestFocusAfterFrame(_pieceFocusNodes[pieceIndex].request1);
+  }
+
+  void _advanceAfterPiece(int pieceIndex) {
+    final nextIndex = _activePieceIndices
+        .where((index) => index > pieceIndex && index < piecesCount)
+        .toList()
+      ..sort();
+    if (nextIndex.isNotEmpty) {
+      _requestFocusAfterFrame(_pieceFocusNodes[nextIndex.first].pieceType);
+      return;
+    }
+    _requestFocusAfterFrame(deliveryDaysFocusNode);
+  }
+
+  void _advanceFromDeliveryDate() {
+    final value = deliveryDateController.text.trim();
+    if (value.isNotEmpty && DateTime.tryParse(value) == null) {
+      _showMessage('أدخل تاريخ استلام صحيحاً قبل المتابعة.');
+      _requestFocusAfterFrame(deliveryDateFocusNode);
+      return;
+    }
+    _requestFocusAfterFrame(saveOrderFocusNode);
+  }
+
   Widget _pricingStatusField(BuildContext context, int pieceIndex) {
     final quote = _pricingQuotes[pieceIndex];
     final text = quote == null
@@ -3824,18 +4089,23 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     String? fieldKey,
     EdgeInsets? contentPadding,
     ValueChanged<String>? onChanged,
+    ValueChanged<String>? onSubmitted,
+    FocusNode? focusNode,
     bool enabled = true,
   }) {
     return Focus(
       child: TextField(
+        key: ValueKey('sales-piece-${pieceIndex ?? -1}-$fieldKey'),
         controller: controller,
+        focusNode: focusNode,
         readOnly: !enabled,
         onChanged: onChanged,
         decoration:
             _pieceDecoration(context, label, contentPadding: contentPadding),
         keyboardType: number ? TextInputType.number : null,
         textInputAction: TextInputAction.next,
-        onSubmitted: (_) => FocusScope.of(context).nextFocus(),
+        onSubmitted:
+            onSubmitted ?? (_) => FocusScope.of(context).nextFocus(),
         style: Theme.of(context)
             .textTheme
             .bodySmall
@@ -3859,16 +4129,6 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
               color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
       );
-
-  KeyEventResult _moveToNextFieldOnEnter(BuildContext context, KeyEvent event) {
-    if (event is KeyDownEvent &&
-        (event.logicalKey == LogicalKeyboardKey.enter ||
-            event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
-      FocusScope.of(context).nextFocus();
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
-  }
 
   Widget _buildInlineMeasurements(
       BuildContext context, String pieceType, int pieceIndex) {

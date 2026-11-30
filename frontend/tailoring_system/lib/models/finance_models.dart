@@ -187,7 +187,7 @@ class FinancialStatements {
 }
 
 class FinancialBalanceSheet {
-	const FinancialBalanceSheet({required this.assets, required this.liabilities, required this.accountsReceivable, required this.accountsPayable, required this.inventoryValue, required this.equity});
+	const FinancialBalanceSheet({required this.assets, required this.liabilities, required this.accountsReceivable, required this.accountsPayable, required this.inventoryValue, required this.equity, required this.openOrdersRemaining});
 	factory FinancialBalanceSheet.fromJson(JsonMap json) => FinancialBalanceSheet(
 				assets: _amount(json, 'assets'),
 				liabilities: _amount(json, 'liabilities'),
@@ -195,6 +195,7 @@ class FinancialBalanceSheet {
 				accountsPayable: _amount(json, 'accountsPayable'),
 				inventoryValue: _amount(json, 'inventoryValue'),
 				equity: _amount(json, 'equity'),
+				openOrdersRemaining: _amount(json, 'openOrdersRemaining'),
 			);
 	final double assets;
 	final double liabilities;
@@ -202,6 +203,7 @@ class FinancialBalanceSheet {
 	final double accountsPayable;
 	final double inventoryValue;
 	final double equity;
+	final double openOrdersRemaining;
 }
 
 class FinancialCashFlow {

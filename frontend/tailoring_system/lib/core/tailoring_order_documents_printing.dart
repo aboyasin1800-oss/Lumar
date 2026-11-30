@@ -56,6 +56,10 @@ class TailoringOrderDocumentsPrinting {
           bindings: {
             const SingleActivator(LogicalKeyboardKey.escape): () =>
                 Navigator.of(dialogContext).pop(false),
+            const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+                FocusScope.of(dialogContext).nextFocus(),
+            const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+                FocusScope.of(dialogContext).previousFocus(),
           },
           child: Focus(
             autofocus: true,

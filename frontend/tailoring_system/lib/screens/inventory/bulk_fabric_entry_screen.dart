@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 
@@ -973,7 +974,14 @@ class _BulkFabricEntryScreenState extends State<BulkFabricEntryScreen> {
           final printLabels = await showDialog<bool>(
             context: context,
             barrierDismissible: false,
-            builder: (dialogContext) => AlertDialog(
+            builder: (dialogContext) => CallbackShortcuts(
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+                    FocusScope.of(dialogContext).nextFocus(),
+                const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+                    FocusScope.of(dialogContext).previousFocus(),
+              },
+              child: AlertDialog(
               title: const Text('تم تخزين الرولات بنجاح'),
               content: const Text('تم تخزين الرولات بنجاح وأصبحت ملصقاتها جاهزة للطباعة.'),
               actions: [
@@ -982,11 +990,13 @@ class _BulkFabricEntryScreenState extends State<BulkFabricEntryScreen> {
                   child: const Text('لاحقًا'),
                 ),
                 FilledButton.icon(
+                  autofocus: true,
                   onPressed: () => Navigator.of(dialogContext).pop(true),
                   icon: const Icon(Icons.print_outlined),
                   label: const Text('طباعة الملصقات'),
                 ),
               ],
+            ),
             ),
           );
           if (!mounted) return;

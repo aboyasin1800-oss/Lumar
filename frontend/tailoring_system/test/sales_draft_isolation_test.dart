@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:tailoring_system/screens/measurements_screen.dart';
 import 'package:tailoring_system/screens/order_details_content.dart';
 import 'package:tailoring_system/screens/sales_screen.dart';
 import 'package:tailoring_system/models/order_models.dart';
@@ -540,9 +542,156 @@ void main() {
       expect(state.notes1Controllers.single.text, 'second note');
     });
   });
+
+  testWidgets('keyboard flow selects piece type confirms once and starts new order',
+      (tester) async {
+    final backend = SalesBackend();
+    await withSalesScreen(tester, (state) async {
+      state.phoneController.text = '111';
+      state.phoneFocusNode.requestFocus();
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pumpAndSettle();
+      expectKeyFocused(tester, const ValueKey('sales-piece-type-0'));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(state.pieceTypes.single, 'ثوب');
+      expectKeyFocused(
+          tester, const ValueKey('sales-edit-measurements-0'));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      final firstMeasurement = find.byType(TextFormField).first;
+      expect(Focus.of(tester.element(firstMeasurement)).hasFocus, isTrue);
+      Navigator.of(tester.element(find.byType(MeasurementEntryScreen))).pop(
+        {'الطول': '20'},
+      );
+      await tester.pumpAndSettle();
+      expectKeyFocused(tester, const ValueKey('sales-piece-0-notes1'));
+
+      await tester.enterText(
+          find.byKey(const ValueKey('sales-piece-0-fabricCode')), 'FAB');
+      await tester.pump(const Duration(milliseconds: 350));
+      tester
+          .widget<TextField>(
+              find.byKey(const ValueKey('sales-piece-0-notes1')))
+          .focusNode!
+          .requestFocus();
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pump();
+      expectKeyFocused(tester, const ValueKey('sales-piece-0-notes2'));
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pump();
+      expectKeyFocused(tester,
+          const ValueKey('sales-piece-0-specialRequests'));
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pump();
+      expectKeyFocused(
+          tester, const ValueKey('sales-field-عدد أيام الاستلام'));
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pump();
+      expectKeyFocused(
+          tester, const ValueKey('sales-field-تاريخ الاستلام YYYY-MM-DD'));
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pump();
+      expectKeyFocused(tester, const ValueKey('sales-save-order'));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.text('تأكيد حفظ الطلب'), findsOneWidget);
+      expectKeyFocused(tester, const ValueKey('sales-confirm-yes'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(backend.orders, hasLength(1));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expectKeyFocused(tester, const ValueKey('sales-new-order'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expectKeyFocused(tester, const ValueKey('sales-field-رقم الهاتف'));
+    }, backend: backend);
+  });
+
+  testWidgets('keyboard flow advances across active pieces', (tester) async {
+    await withSalesScreen(tester, (state) async {
+      await select(tester, state, 'A');
+      state.pieceTypes[0] = 'ثوب';
+      await tester.ensureVisible(find.byKey(const ValueKey('sales-add-piece')));
+      await tester.tap(find.byKey(const ValueKey('sales-add-piece')));
+      await tester.pumpAndSettle();
+      state.pieceTypes[1] = 'ثوب';
+      state.fabricCodeControllers[0].text = 'FAB-1';
+      state.fabricCodeControllers[1].text = 'FAB-2';
+      tester
+          .widget<FilledButton>(
+              find.byKey(const ValueKey('sales-edit-measurements-1')))
+          .focusNode!
+          .requestFocus();
+      await tester.pump();
+      expectKeyFocused(
+          tester, const ValueKey('sales-edit-measurements-1'));
+
+      tester
+          .widget<TextField>(
+              find.byKey(const ValueKey('sales-piece-0-specialRequests')))
+          .focusNode!
+          .requestFocus();
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pump();
+      expectKeyFocused(tester, const ValueKey('sales-piece-type-1'));
+
+      tester
+          .widget<TextField>(
+              find.byKey(const ValueKey('sales-piece-1-specialRequests')))
+          .focusNode!
+          .requestFocus();
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pump();
+      expectKeyFocused(
+          tester, const ValueKey('sales-field-عدد أيام الاستلام'));
+    });
+  });
 }
 
 const sessionKey = 'lumar_sales_active_session_v1';
+
+void expectKeyFocused(WidgetTester tester, Key key) {
+  final widget = tester.widget(find.byKey(key));
+  if (widget is DropdownMenu || widget is TextFormField) {
+    expect(FocusManager.instance.primaryFocus?.debugLabel,
+        (key as ValueKey<String>).value);
+    return;
+  }
+  final dynamic focusableWidget = widget;
+  final FocusNode? focusNode = focusableWidget.focusNode as FocusNode?;
+  if (focusNode != null) {
+    expect(focusNode.hasFocus, isTrue,
+        reason: 'Expected primary focus on $key, got ${FocusManager.instance.primaryFocus?.debugLabel}.');
+    return;
+  }
+  var matched = false;
+  final primaryContext = FocusManager.instance.primaryFocus?.context;
+  if (primaryContext is Element) {
+    primaryContext.visitAncestorElements((element) {
+      if (element.widget.key == key) {
+        matched = true;
+        return false;
+      }
+      return true;
+    });
+  }
+  expect(matched, isTrue,
+      reason: 'Expected primary focus below $key, got ${FocusManager.instance.primaryFocus?.debugLabel}.');
+}
 
 Future<void> save(WidgetTester tester, dynamic state) async {
   final Future<void> saving = state.saveOrder();

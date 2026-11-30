@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 import '../core/app_navigation.dart';
@@ -1701,7 +1702,14 @@ class _MeasurementsSettingsScreenState
   Future<void> _deleteRow(_MeasurementTypeRow row) async {
     final proceed = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (_) => CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+              FocusScope.of(context).nextFocus(),
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+              FocusScope.of(context).previousFocus(),
+        },
+        child: AlertDialog(
         title: const Text('تأكيد الحذف'),
         content: Text(
             'هل تريد حذف قطعة ${row.nameAr}؟\nإذا كانت مرتبطة بقواعد الاستهلاك سيتم منع الحذف.'),
@@ -1710,9 +1718,11 @@ class _MeasurementsSettingsScreenState
               onPressed: () => Navigator.pop(context, false),
               child: const Text('إلغاء')),
           FilledButton(
+              autofocus: true,
               onPressed: () => Navigator.pop(context, true),
               child: const Text('حذف')),
         ],
+      ),
       ),
     );
 

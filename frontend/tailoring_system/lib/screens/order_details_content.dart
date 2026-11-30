@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../core/app_navigation.dart';
@@ -633,7 +634,14 @@ class _PieceCardState extends State<_PieceCard> {
     if (!mounted) return;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (_) => CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+              FocusScope.of(context).nextFocus(),
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+              FocusScope.of(context).previousFocus(),
+        },
+        child: AlertDialog(
         title: const Text('تأكيد انتقال المرحلة'),
         content: Text(
           'القطعة: ${widget.piece.number}\nTrackingCode: ${widget.piece.trackingCode}\nالمرحلة الحالية: ${_stageText(route.currentStage)}\nالمرحلة الجديدة: ${_stageText(requestedStage)}',
@@ -643,9 +651,11 @@ class _PieceCardState extends State<_PieceCard> {
               onPressed: () => Navigator.of(context).pop(false),
               child: const Text('إلغاء')),
           FilledButton(
+              autofocus: true,
               onPressed: () => Navigator.of(context).pop(true),
               child: const Text('تأكيد')),
         ],
+      ),
       ),
     );
     if (confirmed != true) return;

@@ -15,18 +15,20 @@ class FinanceProvider extends ChangeNotifier {
 	List<LedgerAccount> ledgerAccounts = const [];
 	List<CashAccount> cashAccounts = const [];
 	FinancialDashboard? dashboard;
+	FinancialStatements? financialStatements;
 
 	Future<void> loadOverview() async {
 		state = FinanceLoadState.loading;
 		error = null;
 		notifyListeners();
 		try {
-			final results = await Future.wait([repository.getTransactions(), repository.getJournalEntries(), repository.getLedgerAccounts(), repository.getCashAccounts(), repository.getDashboard()]);
+			final results = await Future.wait([repository.getTransactions(), repository.getJournalEntries(), repository.getLedgerAccounts(), repository.getCashAccounts(), repository.getDashboard(), repository.getFinancialStatements()]);
 			transactions = results[0] as List<FinancialTransaction>;
 			journalEntries = results[1] as List<JournalEntry>;
 			ledgerAccounts = results[2] as List<LedgerAccount>;
 			cashAccounts = results[3] as List<CashAccount>;
 			dashboard = results[4] as FinancialDashboard;
+			financialStatements = results[5] as FinancialStatements;
 			state = transactions.isEmpty && journalEntries.isEmpty && ledgerAccounts.isEmpty && cashAccounts.isEmpty ? FinanceLoadState.empty : FinanceLoadState.ready;
 		} catch (caught) {
 			error = caught;

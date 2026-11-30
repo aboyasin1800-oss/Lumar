@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tailoring_system/screens/production_screen.dart';
 
 class _FakeLiveOrdersApi extends ProductionApi {
   @override
-  Future<ProductionData> load() async => ProductionData(
+  Future<List<List<Map<String, dynamic>>>> loadReady() async => [[], [], []];
+  @override
+  Future<ProductionData> load({void Function(ProductionData partial)? onPartial}) async => ProductionData(
         dashboard: {},
         pieces: [],
         orders: [
@@ -47,6 +51,22 @@ class _FakeLiveOrdersApi extends ProductionApi {
       );
 }
 
+class _ControlledProductionApi extends _FakeLiveOrdersApi {
+  var orderReads = 0;
+  var readyReads = 0;
+  final ready = Completer<List<List<Map<String,dynamic>>>>();
+  @override
+  Future<ProductionData> load({void Function(ProductionData partial)? onPartial}) {
+    orderReads++;
+    return super.load(onPartial: onPartial);
+  }
+  @override
+  Future<List<List<Map<String,dynamic>>>> loadReady() {
+    readyReads++;
+    return readyReads == 1 ? ready.future : super.loadReady();
+  }
+}
+
 String _normalizeOrderStatusKeyForTest(String value) {
   final lowered = value.trim().toLowerCase();
   if (lowered.contains('deliver') || lowered == 'تم التسليم') {
@@ -55,7 +75,81 @@ String _normalizeOrderStatusKeyForTest(String value) {
   return lowered;
 }
 
+class _PartialProductionApi extends _FakeLiveOrdersApi {
+  final details = Completer<ProductionData>();
+
+  @override
+  Future<ProductionData> load({void Function(ProductionData partial)? onPartial}) async {
+    onPartial?.call(ProductionData(
+      dashboard: const {},
+      pieces: const [],
+      orders: const [
+        {'orderId': 201, 'orderNumber': 'EARLY-201', 'customerName': 'عميل مبكر', 'orderStatus': 'New'},
+      ],
+      readyOrders: const [],
+      readyInventory: const [],
+      wages: const [],
+      scanners: const [],
+      scans: const [],
+      deliveries: const [],
+    ));
+    return details.future;
+  }
+}
+
 void main() {
+  testWidgets('orders appear before production details finish', (tester) async {
+    final api = _PartialProductionApi();
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: ProductionScreen(api: api))));
+    await tester.pump();
+    await tester.pump();
+    final visibleText = tester.widgetList<RichText>(find.byType(RichText))
+        .map((widget) => widget.text.toPlainText())
+        .join(' ');
+    expect(visibleText, contains('EARLY-201'));
+    expect(api.details.isCompleted, isFalse);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    api.details.complete(ProductionData(
+      dashboard: const {},
+      pieces: const [],
+      orders: const [
+        {'orderId': 201, 'orderNumber': 'EARLY-201', 'customerName': 'عميل مبكر', 'orderStatus': 'New'},
+      ],
+      readyOrders: const [],
+      readyInventory: const [],
+      wages: const [],
+      scanners: const [],
+      scans: const [],
+      deliveries: const [],
+    ));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('priority orders stay usable while ready stock loads and retries', (tester) async {
+    final api = _ControlledProductionApi();
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: ProductionScreen(api: api))));
+    await tester.pump();
+    await tester.pump();
+    expect(api.orderReads, 1);
+    expect(api.readyReads, 1);
+    final search = find.byType(TextField).first;
+    await tester.enterText(search, 'ORD-1001');
+    await tester.tap(find.text('الطلبات الجديدة').first);
+    await tester.pumpAndSettle();
+    api.ready.completeError(StateError('unavailable'));
+    await tester.tap(find.text('الإنتاج الجاهز للبيع').first);
+    await tester.pumpAndSettle();
+    expect(find.byType(ProductionError), findsOneWidget);
+    final refresh = tester.widget<IconButton>(find.widgetWithIcon(IconButton, Icons.refresh).first);
+    refresh.onPressed!();
+    refresh.onPressed!();
+    await tester.pumpAndSettle();
+    expect(api.readyReads, 2);
+    await tester.tap(find.text('إنتاج طلبات التفصيل').first);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField).first).controller!.text, 'ORD-1001');
+    expect(api.orderReads, 1);
+  });
   testWidgets('production screen shows live orders from API orders list',
       (tester) async {
     await tester.pumpWidget(

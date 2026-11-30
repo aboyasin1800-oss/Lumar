@@ -51,6 +51,9 @@ class ProtectedAreasKeyController extends ChangeNotifier {
                 TextField(
                     controller: passwordController,
                     enabled: !busy,
+                    autofocus: true,
+                    textInputAction: TextInputAction.next,
+                    onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                     obscureText: true,
                     enableSuggestions: false,
                     autocorrect: false,
@@ -60,6 +63,38 @@ class ProtectedAreasKeyController extends ChangeNotifier {
                 TextField(
                     controller: confirmController,
                     enabled: !busy,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: busy
+                        ? null
+                        : (_) async {
+                            if (passwordController.text.length < 4 ||
+                                passwordController.text !=
+                                    confirmController.text) {
+                              ScaffoldMessenger.of(dialogContext).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                      'أكمل كلمة الحماية وتأكد من تطابقها.'),
+                                ),
+                              );
+                              return;
+                            }
+                            setState(() => busy = true);
+                            final ok = await auth.setProtectedAreasPassword(
+                              password: passwordController.text,
+                              confirmPassword: confirmController.text,
+                            );
+                            if (!dialogContext.mounted) return;
+                            if (ok) {
+                              passwordConfigured = true;
+                              Navigator.of(dialogContext).pop(true);
+                            } else {
+                              setState(() => busy = false);
+                              ScaffoldMessenger.of(dialogContext).showSnackBar(
+                                const SnackBar(
+                                    content: Text('تعذر التهيئة. تحقق من بيانات المدير وكلمة الحماية.')),
+                              );
+                            }
+                          },
                     obscureText: true,
                     enableSuggestions: false,
                     autocorrect: false,
@@ -142,6 +177,26 @@ class ProtectedAreasKeyController extends ChangeNotifier {
           title: const Text('فتح المناطق المحمية'),
           content: TextField(
             controller: passwordController,
+            autofocus: true,
+            textInputAction: TextInputAction.done,
+            onSubmitted: busy
+                ? null
+                : (_) async {
+                    if (passwordController.text.isEmpty) return;
+                    setState(() => busy = true);
+                    final verified = await auth.verifyProtectedAreasPassword(
+                        passwordController.text);
+                    if (!dialogContext.mounted) return;
+                    if (verified) {
+                      Navigator.of(dialogContext).pop(true);
+                    } else {
+                      setState(() => busy = false);
+                      ScaffoldMessenger.of(dialogContext).showSnackBar(
+                        const SnackBar(
+                            content: Text('كلمة مرور الحماية غير صحيحة.')),
+                      );
+                    }
+                  },
             obscureText: true,
             enableSuggestions: false,
             autocorrect: false,
@@ -159,6 +214,7 @@ class ProtectedAreasKeyController extends ChangeNotifier {
               onPressed: busy
                   ? null
                   : () async {
+                      if (passwordController.text.isEmpty) return;
                       setState(() => busy = true);
                       final verified = await auth.verifyProtectedAreasPassword(
                           passwordController.text);

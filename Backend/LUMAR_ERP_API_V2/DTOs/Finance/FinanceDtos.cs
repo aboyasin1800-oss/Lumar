@@ -11,7 +11,7 @@ public sealed record SupplierPaymentDto(int SupplierPaymentId, int SupplierId, s
 public sealed record SupplierInvoiceDto(int SupplierInvoiceId, int SupplierId, int PurchaseOrderId, string InvoiceNumber, DateTime InvoiceDate, DateTime DueDate, decimal TotalAmount, decimal AmountPaid, string Status, string? Notes, DateTime CreatedAt);
 public sealed record FinancialReconciliationDto(int FinancialTransactions, int JournalEntries, int BalancedJournalEntries, int UnbalancedJournalEntries, int SharedReferences, int FinancialReferencesWithoutJournal, int JournalReferencesWithoutTransaction, int OrphanJournalLines);
 public sealed record FinancialStatementsDto(FinancialBalanceSheetDto BalanceSheet, FinancialCashFlowDto CashFlow, FinancialProfitLossDto ProfitLoss);
-public sealed record FinancialBalanceSheetDto(decimal Assets, decimal Liabilities, decimal AccountsReceivable, decimal AccountsPayable, decimal InventoryValue, decimal Equity);
+public sealed record FinancialBalanceSheetDto(decimal Assets, decimal Liabilities, decimal AccountsReceivable, decimal AccountsPayable, decimal InventoryValue, decimal Equity, decimal OpenOrdersRemaining = 0m);
 public sealed record FinancialCashFlowDto(decimal CustomerCollections, decimal CustomerAdvances, decimal Refunds, decimal NetCashPosition, decimal NetCashMovement, decimal GeneralLedgerCashBalance, decimal CashDifference, bool IsAccountingComplete);
 public sealed record FinancialProfitLossDto(decimal Revenue, decimal Expenses, decimal CostOfGoodsSold, decimal GrossProfit, decimal NetProfit);
 public sealed record FinanceCustomerMetricDto(int CustomerId, string CustomerCode, string CustomerName, decimal Amount);

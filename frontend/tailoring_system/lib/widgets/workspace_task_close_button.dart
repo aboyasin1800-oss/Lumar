@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/app_navigation.dart';
 import '../services/workspace_controller.dart';
@@ -41,7 +42,14 @@ class WorkspaceTaskCloseButton extends StatelessWidget {
     controller.beginClose(routeId);
     final shouldClose = await showDialog<bool>(
       context: dialogContext,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+              FocusScope.of(dialogContext).nextFocus(),
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+              FocusScope.of(dialogContext).previousFocus(),
+        },
+        child: AlertDialog(
         title: const Text('تغييرات غير محفوظة'),
         content: const Text('توجد تغييرات غير محفوظة. هل تريد إغلاق الشاشة؟'),
         actions: [
@@ -50,10 +58,12 @@ class WorkspaceTaskCloseButton extends StatelessWidget {
             child: const Text('العودة إلى الشاشة'),
           ),
           FilledButton(
+            autofocus: true,
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: const Text('إغلاق دون حفظ'),
           ),
         ],
+      ),
       ),
     );
     if (shouldClose == true) {

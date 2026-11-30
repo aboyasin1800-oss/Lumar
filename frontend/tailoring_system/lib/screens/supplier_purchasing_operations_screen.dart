@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../core/app_navigation.dart';
@@ -370,7 +371,14 @@ class _SupplierPurchasingOperationsScreenState
     final confirmed = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+              FocusScope.of(dialogContext).nextFocus(),
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+              FocusScope.of(dialogContext).previousFocus(),
+        },
+        child: AlertDialog(
         title: const Text('تغييرات غير محفوظة'),
         content: const Text('لديك بيانات غير محفوظة. هل تريد إلغاء الإدخال؟'),
         actions: [
@@ -379,10 +387,12 @@ class _SupplierPurchasingOperationsScreenState
             child: const Text('متابعة التحرير'),
           ),
           FilledButton(
+            autofocus: true,
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: const Text('إلغاء الإدخال'),
           ),
         ],
+      ),
       ),
     );
     return confirmed ?? false;

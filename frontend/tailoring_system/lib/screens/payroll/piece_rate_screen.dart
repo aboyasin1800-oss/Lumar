@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 
@@ -300,7 +301,14 @@ class _PieceRateScreenState extends State<PieceRateScreen> {
   Future<void> _delete(PieceWageRate rate) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (_) => CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+              FocusScope.of(context).nextFocus(),
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+              FocusScope.of(context).previousFocus(),
+        },
+        child: AlertDialog(
         backgroundColor: UiPalette.surfaceCard,
         title: const Text('حذف سعر القطعة'),
         content: Text('هل تريد حذف ${rate.pieceType} • ${rate.stage}؟'),
@@ -309,11 +317,13 @@ class _PieceRateScreenState extends State<PieceRateScreen> {
               onPressed: () => Navigator.pop(context, false),
               child: const Text('إلغاء')),
           FilledButton.icon(
+            autofocus: true,
             onPressed: () => Navigator.pop(context, true),
             icon: const Icon(Icons.delete_outline_rounded),
             label: const Text('حذف'),
           ),
         ],
+      ),
       ),
     );
     if (confirmed != true) return;

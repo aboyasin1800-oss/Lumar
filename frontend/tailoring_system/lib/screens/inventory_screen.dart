@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 
@@ -242,7 +243,14 @@ class _InventoryScreenState extends State<InventoryScreen>
   ) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+              FocusScope.of(dialogContext).nextFocus(),
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+              FocusScope.of(dialogContext).previousFocus(),
+        },
+        child: AlertDialog(
         title: const Text('تنبيه حذف'),
         content: Text(message),
         actions: [
@@ -251,10 +259,12 @@ class _InventoryScreenState extends State<InventoryScreen>
             child: const Text('إلغاء'),
           ),
           FilledButton(
+            autofocus: true,
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: const Text('حذف'),
           ),
         ],
+      ),
       ),
     );
 

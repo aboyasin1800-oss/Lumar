@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:tailoring_system/core/authenticated_api_client.dart';
 import 'package:tailoring_system/services/auth_state.dart';
@@ -111,7 +112,14 @@ class _TestDataResetScreenState extends State<TestDataResetScreen> {
     final shouldContinue = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (context) => AlertDialog(
+      builder: (context) => CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+              FocusScope.of(context).nextFocus(),
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+              FocusScope.of(context).previousFocus(),
+        },
+        child: AlertDialog(
         title: const Text('تأكيد تنظيف بيانات الاختبار'),
         content: const Text(
           'سيتم حذف بيانات الاختبار التشغيلية وإعادة قاعدة التطوير إلى حالتها النظيفة المعتمدة.\n\nلن يتم حذف إعدادات النظام أو التعريفات أو القوالب أو بيانات الأساس المحمية.\n\nهل تريد المتابعة؟',
@@ -123,12 +131,14 @@ class _TestDataResetScreenState extends State<TestDataResetScreen> {
             child: const Text('إلغاء'),
           ),
           FilledButton.icon(
+            autofocus: true,
             key: const ValueKey('confirm_reset_button'),
             onPressed: () => Navigator.of(context).pop(true),
             icon: const Icon(Icons.cleaning_services_rounded),
             label: const Text('تنظيف بيانات الاختبار'),
           ),
         ],
+      ),
       ),
     );
 

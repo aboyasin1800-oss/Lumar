@@ -171,7 +171,7 @@ class _FakeProductionApi extends ProductionApi {
   int loadCount = 0;
 
   @override
-  Future<ProductionData> load() async {
+  Future<ProductionData> load({void Function(ProductionData partial)? onPartial}) async {
     loadCount += 1;
     return ProductionData(
       dashboard: {

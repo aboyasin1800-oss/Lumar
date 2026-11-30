@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 
@@ -190,6 +191,9 @@ class _ProductionScreenState extends State<ProductionScreen>
   bool _isReloading = false;
   ProductionData? _lastGoodData;
   late Future<ProductionData> future;
+  Future<List<List<Map<String, dynamic>>>>? _readyFuture;
+  List<List<Map<String, dynamic>>>? _readyData;
+  bool _readyLoading = false;
   bool _fallbackDarkMode = false;
 
   ThemeMode get _effectiveThemeMode {
@@ -202,7 +206,8 @@ class _ProductionScreenState extends State<ProductionScreen>
     super.initState();
     _api = widget.api ?? ProductionApi();
     tabs = TabController(length: 3, vsync: this);
-    future = _api.load();
+    _isReloading = true;
+    future = _loadOrders().whenComplete(() { _isReloading = false; });
 
     if (widget.refreshInterval > Duration.zero) {
       _timer = Timer.periodic(widget.refreshInterval, (_) => reload());
@@ -216,11 +221,40 @@ class _ProductionScreenState extends State<ProductionScreen>
     super.dispose();
   }
 
+  Future<ProductionData> _loadOrders() async {
+    final result = await _api.load(onPartial: (partial) {
+      if (!mounted) return;
+      setState(() => _lastGoodData = partial);
+    });
+    if (mounted) {
+      _lastGoodData = result;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _readyFuture == null) _loadReady();
+      });
+    }
+    return result;
+  }
+
+  void _loadReady() {
+    if (_readyLoading) return;
+    _readyLoading = true;
+    final work = _api.loadReady().then((rows) {
+      if (mounted) _readyData = rows;
+      return rows;
+    }).whenComplete(() => _readyLoading = false);
+    work.ignore();
+    setState(() { _readyFuture = work; });
+  }
+
   void reload() {
+    if (tabs.index == 2) {
+      _loadReady();
+      return;
+    }
     if (_isReloading) return;
     _isReloading = true;
 
-    final nextFuture = _api.load();
+    final nextFuture = _loadOrders();
     setState(() {
       future = nextFuture.then((data) {
         if (!mounted) return data;
@@ -261,14 +295,13 @@ class _ProductionScreenState extends State<ProductionScreen>
       builder: (context, snapshot) {
         final data = snapshot.data ?? _lastGoodData;
 
-        if (snapshot.hasError && data == null) {
-          return ProductionError(onRetry: reload);
-        }
-
-        if (data == null &&
-            snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
-        }
+        Widget contentWithRetry(Widget content, bool failed, VoidCallback retry) => Column(children: [
+          if (failed) TextButton.icon(onPressed: retry, icon: const Icon(Icons.refresh), label: const Text('تعذر التحديث. إعادة المحاولة')),
+          Expanded(child: content),
+        ]);
+        Widget ordersContent(Widget content) => data != null
+            ? contentWithRetry(content, snapshot.hasError, reload)
+            : snapshot.hasError ? ProductionError(onRetry: reload) : const Center(child: CircularProgressIndicator());
 
         final activeData = data ??
             ProductionData(
@@ -358,24 +391,29 @@ class _ProductionScreenState extends State<ProductionScreen>
                 child: TabBarView(
                   controller: tabs,
                   children: [
-                    _ProductionOrdersRootTab(
+                    ordersContent(_ProductionOrdersRootTab(
                       pieces: activeData.pieces,
                       orders: activeData.orders,
                       orderItems: activeData.orderItems,
                       routesByProductTypeId: activeData.routesByProductTypeId,
                       onRefresh: reload,
-                    ),
-                    TotalPiecesTab(
+                    )),
+                    ordersContent(TotalPiecesTab(
                       pieces: activeData.pieces,
                       orderItems: activeData.orderItems,
                       onRefresh: reload,
-                    ),
-                    ReadyMadeTab(
-                      orders: activeData.readyOrders,
-                      inventory: activeData.readyInventory,
-                      readyPieces: activeData.readyPieces,
-                      api: _api,
-                      onRefresh: reload,
+                    )),
+                    FutureBuilder<List<List<Map<String, dynamic>>>>(
+                      future: _readyFuture,
+                      builder: (context, ready) {
+                        final rows = ready.data ?? _readyData;
+                        if (rows == null) {
+                          if (ready.hasError || snapshot.hasError) return ProductionError(onRetry: _loadReady);
+                          return const Center(child: CircularProgressIndicator());
+                        }
+                        return contentWithRetry(ReadyMadeTab(orders: rows[0], inventory: rows[1],
+                          readyPieces: rows[2], api: _api, onRefresh: _loadReady), ready.hasError, _loadReady);
+                      },
                     ),
                   ],
                 ),
@@ -492,18 +530,31 @@ class _ProductionOrdersRootTab extends StatefulWidget {
 }
 
 class _ProductionOrdersRootTabState extends State<_ProductionOrdersRootTab>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
   late final TabController _tabController;
   final TextEditingController _searchController = TextEditingController();
   Timer? _searchTimer;
   Future<List<_ProductionSearchSuggestion>>? _suggestionsFuture;
   String _searchQuery = '';
   int _searchVersion = 0;
+  late List<_ProductionOrderRow> _indexedRows;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 4, vsync: this);
+    _indexedRows = _buildProductionRows(widget);
+  }
+
+  @override
+  void didUpdateWidget(_ProductionOrdersRootTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.orders != oldWidget.orders || widget.pieces != oldWidget.pieces ||
+        widget.orderItems != oldWidget.orderItems || widget.routesByProductTypeId != oldWidget.routesByProductTypeId) {
+      _indexedRows = _buildProductionRows(widget);
+    }
   }
 
   @override
@@ -617,6 +668,7 @@ class _ProductionOrdersRootTabState extends State<_ProductionOrdersRootTab>
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     return Column(
       children: [
         Padding(
@@ -703,41 +755,13 @@ class _ProductionOrdersRootTabState extends State<_ProductionOrdersRootTab>
           child: TabBarView(
             controller: _tabController,
             children: [
+              for (final filter in [null, ..._OrderStateFilter.values])
               _OrdersListTab(
-                pieces: widget.pieces,
-                orders: widget.orders,
-                orderItems: widget.orderItems,
+                rows: _indexedRows,
                 routesByProductTypeId: widget.routesByProductTypeId,
                 onRefresh: widget.onRefresh,
                 searchQuery: _searchQuery,
-                filter: null,
-              ),
-              _OrdersListTab(
-                pieces: widget.pieces,
-                orders: widget.orders,
-                orderItems: widget.orderItems,
-                routesByProductTypeId: widget.routesByProductTypeId,
-                onRefresh: widget.onRefresh,
-                searchQuery: _searchQuery,
-                filter: _OrderStateFilter.newOrders,
-              ),
-              _OrdersListTab(
-                pieces: widget.pieces,
-                orders: widget.orders,
-                orderItems: widget.orderItems,
-                routesByProductTypeId: widget.routesByProductTypeId,
-                onRefresh: widget.onRefresh,
-                searchQuery: _searchQuery,
-                filter: _OrderStateFilter.inProduction,
-              ),
-              _OrdersListTab(
-                pieces: widget.pieces,
-                orders: widget.orders,
-                orderItems: widget.orderItems,
-                routesByProductTypeId: widget.routesByProductTypeId,
-                onRefresh: widget.onRefresh,
-                searchQuery: _searchQuery,
-                filter: _OrderStateFilter.readyForDelivery,
+                filter: filter,
               ),
             ],
           ),
@@ -803,7 +827,7 @@ class _ProductionSearchSuggestions extends StatelessWidget {
               border: Border.all(color: UiPalette.borderSoft),
               borderRadius: BorderRadius.circular(6),
             ),
-            child: Column(
+            child: Material(type: MaterialType.transparency, child: Column(
               children: results
                   .map(
                     (suggestion) => ListTile(
@@ -815,7 +839,7 @@ class _ProductionSearchSuggestions extends StatelessWidget {
                     ),
                   )
                   .toList(),
-            ),
+            )),
           );
         },
       );
@@ -825,18 +849,14 @@ enum _OrderStateFilter { newOrders, inProduction, readyForDelivery }
 
 class _OrdersListTab extends StatefulWidget {
   const _OrdersListTab({
-    required this.pieces,
-    required this.orders,
-    required this.orderItems,
+    required this.rows,
     required this.routesByProductTypeId,
     required this.onRefresh,
     required this.searchQuery,
     this.filter,
   });
 
-  final List<Map<String, dynamic>> pieces;
-  final List<Map<String, dynamic>> orders;
-  final List<Map<String, dynamic>> orderItems;
+  final List<_ProductionOrderRow> rows;
   final Map<int, List<String>> routesByProductTypeId;
   final VoidCallback onRefresh;
   final String searchQuery;
@@ -846,13 +866,17 @@ class _OrdersListTab extends StatefulWidget {
   State<_OrdersListTab> createState() => _OrdersListTabState();
 }
 
-class _OrdersListTabState extends State<_OrdersListTab> {
-  Color _cardSurface() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return isDark ? const Color(0xFF1A2B37) : const Color(0xFFF2F6F9);
-  }
-
-  List<_ProductionOrderRow> _rows() {
+List<_ProductionOrderRow> _buildProductionRows(_ProductionOrdersRootTab widget) {
+    final piecesByNumber = <String,List<int>>{};
+    final piecesById = <String,List<int>>{};
+    final itemsById = <String,List<Map<String,dynamic>>>{};
+    for (final (index, piece) in widget.pieces.indexed) {
+      (piecesByNumber[(piece['orderNumber'] ?? '').toString()] ??= []).add(index);
+      (piecesById[(piece['orderId'] ?? piece['order_id'] ?? -1).toString()] ??= []).add(index);
+    }
+    for (final item in widget.orderItems) {
+      (itemsById[(item['orderId'] ?? item['order_id'] ?? -1).toString()] ??= []).add(item);
+    }
     final rowsFromOrders = widget.orders
         .map((order) {
           final orderNumber = (order['orderNumber'] ?? '').toString().trim();
@@ -871,12 +895,9 @@ class _OrdersListTabState extends State<_OrdersListTab> {
           final dueDate =
               order['deliveryDate'] ?? order['expectedDeliveryDate'] ?? '';
           final orderId = (order['orderId'] ?? order['id'] ?? 0) as int? ?? 0;
-          final details = widget.pieces
-              .where((piece) =>
-                  (piece['orderNumber'] ?? '').toString() == orderNumber ||
-                  (piece['orderId'] ?? piece['order_id'] ?? -1).toString() ==
-                      (order['orderId'] ?? order['id'] ?? '-1').toString())
-              .toList();
+            final idKey = (order['orderId'] ?? order['id'] ?? -1).toString();
+            final indices = <int>{...?piecesByNumber[orderNumber], ...?piecesById[idKey]}.toList()..sort();
+            final details = indices.map((index) => widget.pieces[index]).toList();
           final metrics = calculateProductionOrderMetrics(
             details,
             routesByProductTypeId: widget.routesByProductTypeId,
@@ -889,11 +910,7 @@ class _OrdersListTabState extends State<_OrdersListTab> {
                   ? _resolveOrderStatusFromOrder(order)
                   : metrics.status;
           final orderItemSummary = _buildOrderItemSummary(
-            widget.orderItems
-                .where((item) =>
-                    (item['orderId'] ?? item['order_id'] ?? -1).toString() ==
-                    (order['orderId'] ?? order['id'] ?? '-1').toString())
-                .toList(),
+            itemsById[idKey] ?? const [],
           );
           final summary = orderItemSummary.isNotEmpty
               ? orderItemSummary
@@ -977,7 +994,21 @@ class _OrdersListTabState extends State<_OrdersListTab> {
     rows.sort(
         (a, b) => b.requestDate.toString().compareTo(a.requestDate.toString()));
 
-    final filtered = rows.where((row) {
+    return rows;
+}
+
+class _OrdersListTabState extends State<_OrdersListTab>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  Color _cardSurface() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return isDark ? const Color(0xFF1A2B37) : const Color(0xFFF2F6F9);
+  }
+
+  List<_ProductionOrderRow> _rows() {
+    final filtered = widget.rows.where((row) {
       if (widget.filter != null) {
         switch (widget.filter!) {
           case _OrderStateFilter.newOrders:
@@ -1018,6 +1049,7 @@ class _OrdersListTabState extends State<_OrdersListTab> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final rows = _rows();
 
     return Column(
@@ -1825,7 +1857,9 @@ class TotalPiecesTab extends StatefulWidget {
   State<TotalPiecesTab> createState() => _TotalPiecesTabState();
 }
 
-class _TotalPiecesTabState extends State<TotalPiecesTab> {
+class _TotalPiecesTabState extends State<TotalPiecesTab> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
   final TextEditingController _dailyController = TextEditingController();
   final TextEditingController _monthlyController = TextEditingController();
   final TextEditingController _yearlyController = TextEditingController();
@@ -1910,6 +1944,7 @@ class _TotalPiecesTabState extends State<TotalPiecesTab> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final allCards = _cardsForCounts(_countByType(widget.pieces));
     final todayCards = _cardsForDateRange(
       DateTime(_now.year, _now.month, _now.day),
@@ -2535,7 +2570,14 @@ class _ProductionPieceDetailsScreenState
     if (!mounted) return;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+              FocusScope.of(dialogContext).nextFocus(),
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+              FocusScope.of(dialogContext).previousFocus(),
+        },
+        child: AlertDialog(
         title: const Text('تأكيد التتبع اليدوي'),
         content: Text(
           'القطعة: ${detail.card['pieceType']}\nTrackingCode: $trackingCode\nالمرحلة: ${_stageLabel(requestedStage)}\n\nهل تريد تنفيذ هذه المرحلة الآن؟',
@@ -2546,10 +2588,12 @@ class _ProductionPieceDetailsScreenState
             child: const Text('إلغاء'),
           ),
           FilledButton(
+            autofocus: true,
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: const Text('تأكيد'),
           ),
         ],
+      ),
       ),
     );
 
@@ -3592,8 +3636,17 @@ class ReadyMadeTab extends StatefulWidget {
   State<ReadyMadeTab> createState() => _ReadyMadeTabState();
 }
 
-class _ReadyMadeTabState extends State<ReadyMadeTab> {
+class _ReadyMadeTabState extends State<ReadyMadeTab> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
   final TextEditingController _searchController = TextEditingController();
+  final _itemsByOrder = <int, Future<List<Map<String, dynamic>>>>{};
+
+  @override
+  void didUpdateWidget(ReadyMadeTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.orders, oldWidget.orders)) _itemsByOrder.clear();
+  }
 
   @override
   void dispose() {
@@ -3603,6 +3656,7 @@ class _ReadyMadeTabState extends State<ReadyMadeTab> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final query = _searchController.text.trim().toLowerCase();
     final filteredOrders = widget.orders.where((order) {
       if (query.isEmpty) return true;
@@ -3689,9 +3743,8 @@ class _ReadyMadeTabState extends State<ReadyMadeTab> {
                             'الحالة: ${_productionDisplayLabel(order['status'])}'),
                         children: [
                           FutureBuilder<List<Map<String, dynamic>>>(
-                            future: widget.api.readyItems(
-                              order['readyMadeProductionOrderId'] as int,
-                            ),
+                            future: _itemsByOrder.putIfAbsent(order['readyMadeProductionOrderId'] as int,
+                                () => widget.api.readyItems(order['readyMadeProductionOrderId'] as int)),
                             builder: (context, snapshot) {
                               if (snapshot.connectionState !=
                                   ConnectionState.done) {
@@ -4340,47 +4393,36 @@ class ProductionApi {
 
   Future<List<Map<String, dynamic>>> list(String path) async =>
       (await _withTimeout(get(path)) as List).cast<Map<String, dynamic>>();
-  Future<ProductionData> load() async {
-    final orders = await _withTimeout(list('/orders'));
-    final orderItems = <Map<String, dynamic>>[];
-    if (orders.isNotEmpty) {
-      final itemsByOrder = await Future.wait(orders.map((order) {
-        final orderId = (order['orderId'] ?? order['id'] ?? 0) as int;
-        if (orderId <= 0) return Future.value(<Map<String, dynamic>>[]);
-        return list('/orders/$orderId/items');
-      }));
-      for (final batch in itemsByOrder) {
-        orderItems.addAll(batch);
-      }
-    }
+  Future<ProductionData> load({void Function(ProductionData partial)? onPartial}) async {
+    final orders = await list('/orders');
+    onPartial?.call(ProductionData(
+      dashboard: const {}, orders: orders, pieces: const [],
+      readyOrders: const [], readyInventory: const [], wages: const [],
+      scanners: const [], scans: const [], deliveries: const [],
+    ));
+    final itemWork = orders.isEmpty ? Future.value(<Map<String, dynamic>>[]) : Future.wait(orders.map((order) {
+      final orderId = (order['orderId'] ?? order['id'] ?? 0) as int;
+      return orderId > 0 ? list('/orders/$orderId/items') : Future.value(<Map<String, dynamic>>[]);
+    })).then((batches) => batches.expand((batch) => batch).toList());
+    final (pieces, routes, orderItems) = await (
+      list('/production/pieces'), get('/settings/production-routes'), itemWork,
+    ).wait;
 
-    final values = await _withTimeout(Future.wait([
-      get('/production/dashboard'),
-      list('/production/pieces'),
-      list('/production/readymade-pieces'),
-      get('/settings/production-routes'),
-      list('/production/readymade-orders'),
-      list('/inventory/readymade'),
-      list('/payroll/piece-wages'),
-      list('/production/scanners'),
-      list('/production/live-scan'),
-      list('/production/deliveries')
-    ]));
     return ProductionData(
-      dashboard: values[0] as Map<String, dynamic>,
-      pieces: values[1] as List<Map<String, dynamic>>,
+      dashboard: const {},
+      pieces: pieces,
       orders: orders,
       orderItems: orderItems,
-      readyOrders: values[4] as List<Map<String, dynamic>>,
-      readyInventory: values[5] as List<Map<String, dynamic>>,
-      wages: values[6] as List<Map<String, dynamic>>,
-      scanners: values[7] as List<Map<String, dynamic>>,
-      scans: values[8] as List<Map<String, dynamic>>,
-      deliveries: values[9] as List<Map<String, dynamic>>,
-      readyPieces: values[2] as List<Map<String, dynamic>>,
-      routesByProductTypeId: _parseProductionRoutes(values[3]),
+      readyOrders: const [], readyInventory: const [], readyPieces: const [],
+      wages: const [], scanners: const [], scans: const [], deliveries: const [],
+      routesByProductTypeId: _parseProductionRoutes(routes),
     );
   }
+
+  Future<List<List<Map<String, dynamic>>>> loadReady() => Future.wait([
+    list('/production/readymade-orders'), list('/inventory/readymade'),
+    list('/production/readymade-pieces'),
+  ]);
 
   Map<int, List<String>> _parseProductionRoutes(dynamic payload) {
     final routes = payload is Map ? payload['routes'] : null;

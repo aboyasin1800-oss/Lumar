@@ -56,6 +56,9 @@ abstract final class SensitiveAreaLock {
                 TextField(
                   controller: usernameController,
                   enabled: !busy,
+                  autofocus: true,
+                  textInputAction: TextInputAction.next,
+                  onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                   autofillHints: const [AutofillHints.username],
                   decoration:
                       const InputDecoration(labelText: 'اسم حساب المدير'),
@@ -64,6 +67,31 @@ abstract final class SensitiveAreaLock {
                 TextField(
                   controller: passwordController,
                   enabled: !busy,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: busy
+                      ? null
+                      : (_) async {
+                          if (usernameController.text.trim().isEmpty ||
+                              passwordController.text.isEmpty) {
+                            return;
+                          }
+                          setState(() => busy = true);
+                          final verified = await verifier(
+                            usernameController.text.trim(),
+                            passwordController.text,
+                          );
+                          if (!dialogContext.mounted) return;
+                          if (verified) {
+                            Navigator.of(dialogContext).pop(true);
+                          } else {
+                            setState(() => busy = false);
+                            ScaffoldMessenger.of(dialogContext).showSnackBar(
+                              const SnackBar(
+                                  content: Text(
+                                      'كلمة مرور المدير غير صحيحة أو الحساب غير إداري فعّال.')),
+                            );
+                          }
+                        },
                   obscureText: true,
                   enableSuggestions: false,
                   autocorrect: false,
@@ -84,6 +112,10 @@ abstract final class SensitiveAreaLock {
               onPressed: busy
                   ? null
                   : () async {
+                      if (usernameController.text.trim().isEmpty ||
+                          passwordController.text.isEmpty) {
+                        return;
+                      }
                       setState(() => busy = true);
                       final verified = await verifier(
                         usernameController.text.trim(),

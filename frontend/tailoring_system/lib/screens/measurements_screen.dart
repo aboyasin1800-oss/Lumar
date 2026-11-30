@@ -115,6 +115,7 @@ class _MeasurementEntryScreenState extends State<MeasurementEntryScreen> {
                               .map((field) => SizedBox(
                                     width: fieldWidth,
                                     child: TextFormField(
+                                      autofocus: field == widget.fields.first,
                                       controller: _controllers[field],
                                       keyboardType:
                                           const TextInputType.numberWithOptions(

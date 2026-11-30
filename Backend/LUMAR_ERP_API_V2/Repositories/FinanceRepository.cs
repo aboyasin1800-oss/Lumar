@@ -173,6 +173,12 @@ public sealed class FinanceRepository(ReadOnlySqlConnectionFactory connections) 
         var accountsPayable = Account("2100");
         var inventoryValue = new[] { "1100", "1101", "1102", "1103", "1110", "1130" }
             .Sum(Account);
+        var openOrdersRemaining = await ReadDecimalAsync(connection, @"
+            SELECT COALESCE(SUM(RemainingAmount), 0)
+            FROM dbo.Orders
+            WHERE RemainingAmount > 0
+              AND RevenueRecognized = 0
+              AND OrderStatus NOT IN (N'Delivered', N'Cancelled')", ct);
 
         const string financialSql = @"
             SELECT TransactionType, COALESCE(SUM(Amount), 0)
@@ -198,7 +204,7 @@ public sealed class FinanceRepository(ReadOnlySqlConnectionFactory connections) 
         var costOfGoodsSold = Account("5200");
 
         return new FinancialStatementsDto(
-            new FinancialBalanceSheetDto(assets, liabilities, accountsReceivable, accountsPayable, inventoryValue, equity),
+            new FinancialBalanceSheetDto(assets, liabilities, accountsReceivable, accountsPayable, inventoryValue, equity, openOrdersRemaining),
             new FinancialCashFlowDto(customerCollections, customerAdvances, refunds, cashAccountsBalance, customerCollections + customerAdvances - refunds, generalLedgerCashBalance, cashDifference, Math.Abs(cashDifference) < 0.005m),
             new FinancialProfitLossDto(revenue, expenses, costOfGoodsSold, revenue - costOfGoodsSold, revenue - expenses));
     }

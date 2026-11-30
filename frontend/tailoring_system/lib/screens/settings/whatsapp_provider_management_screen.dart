@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../core/app_navigation.dart';
@@ -234,7 +235,14 @@ class _WhatsAppProviderManagementScreenState
   Future<bool> _confirm(String title, String message) async =>
       await showDialog<bool>(
         context: context,
-        builder: (context) => Directionality(
+        builder: (context) => CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+                FocusScope.of(context).nextFocus(),
+            const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+                FocusScope.of(context).previousFocus(),
+          },
+          child: Directionality(
           textDirection: TextDirection.rtl,
           child: AlertDialog(
             title: Text(title),
@@ -244,10 +252,12 @@ class _WhatsAppProviderManagementScreenState
                   onPressed: () => Navigator.pop(context, false),
                   child: const Text('إلغاء')),
               FilledButton(
+                  autofocus: true,
                   onPressed: () => Navigator.pop(context, true),
                   child: const Text('تأكيد')),
             ],
           ),
+        ),
         ),
       ) ??
       false;
