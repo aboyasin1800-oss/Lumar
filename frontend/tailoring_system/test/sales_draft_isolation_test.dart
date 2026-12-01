@@ -11,6 +11,7 @@ import 'package:tailoring_system/screens/measurements_screen.dart';
 import 'package:tailoring_system/screens/order_details_content.dart';
 import 'package:tailoring_system/screens/sales_screen.dart';
 import 'package:tailoring_system/models/order_models.dart';
+import 'package:tailoring_system/services/sales_reference_cache.dart';
 
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
@@ -65,6 +66,159 @@ void main() {
       expect(backend.orders, isEmpty);
       expect(backend.requests.where((request) => request == 'POST /orders'), isEmpty);
     }, backend: backend, editOrderId: 81);
+  });
+
+  for (final editing in [false, true]) {
+    testWidgets('official pricing measurement survives ${editing ? 'add' : 'create'}',
+        (tester) async {
+      final backend = SalesBackend()..useOfficialPricingField = true;
+      await withSalesScreen(tester, (state) async {
+        final index = editing ? 1 : 0;
+        final productTypeId = editing ? 10 : 11;
+        final fieldId = editing ? 116 : 216;
+        final typeName = editing ? 'ثوب قطري' : 'ثوب حجازي';
+        if (editing) {
+          final addPiece = find.byKey(const ValueKey('sales-add-piece'));
+          await tester.ensureVisible(addPiece);
+          await tester.tap(addPiece);
+          await tester.pumpAndSettle();
+        } else {
+          await select(tester, state, 'A');
+          state.phoneFocusNode.requestFocus();
+          await tester.pump();
+          await tester.testTextInput.receiveAction(TextInputAction.next);
+          await tester.pumpAndSettle();
+        }
+        final typeMenu = find.byKey(ValueKey('sales-piece-type-$index'));
+        await tester.ensureVisible(typeMenu);
+        await tester.pumpAndSettle();
+        final menu = tester.widget<DropdownMenu<String>>(typeMenu);
+        expect(menu.dropdownMenuEntries.map((entry) => entry.value), contains(typeName));
+        final menuController = menu.menuController!;
+        if (!menuController.isOpen) menuController.open();
+        await tester.pumpAndSettle();
+        final typeOption = find.widgetWithText(MenuItemButton, typeName);
+        expect(typeOption, findsOneWidget);
+        await tester.ensureVisible(typeOption);
+        await tester.tap(typeOption);
+        await tester.pumpAndSettle();
+        expect(state.pieceTypes[index], typeName);
+        expectKeyFocused(tester, ValueKey('sales-edit-measurements-$index'));
+        state.fabricCodeControllers[index].text = 'FAB';
+
+        Future<void> enterMeasurement(String value) async {
+          final button = find.byKey(ValueKey('sales-edit-measurements-$index'));
+          await tester.ensureVisible(button);
+          await tester.tap(button);
+          await tester.pumpAndSettle();
+          final screen = find.byType(MeasurementEntryScreen);
+          final pricingFields = tester.widget<MeasurementEntryScreen>(screen).pricingFields;
+          expect(pricingFields.keys, ['_officialPricingField:$fieldId']);
+          Navigator.of(tester.element(screen)).pop({
+            'الطول': '20',
+            pricingFields.keys.single: value,
+          });
+          await tester.pumpAndSettle();
+          await tester.pump(const Duration(milliseconds: 350));
+          await tester.pumpAndSettle();
+        }
+
+        await enterMeasurement('44');
+        expect(backend.quotes.last['officialMeasurements'], [
+          {'measurementFieldId': fieldId, 'value': 44},
+        ]);
+        final consumptionCalls = backend.consumptionRequests.length;
+        final quoteCalls = backend.quotes.length;
+        await enterMeasurement('71');
+        final official = [{'measurementFieldId': fieldId, 'value': 71}];
+        expect(backend.quotes, hasLength(quoteCalls + 1));
+        expect(backend.quotes.last['officialMeasurements'], official);
+        expect(backend.quotes.last['productTypeId'], productTypeId);
+        expect(backend.quotes.last['consumption'], 36);
+        expect(backend.consumptionRequests, hasLength(consumptionCalls));
+        expect(backend.consumptionRequests.last['measurements'], {'length': 20});
+
+        backend.rejectNextQuote = true;
+        await save(tester, state);
+        expect(find.text('حدّث السعر واعتمده مجددًا قبل الحفظ.'), findsOneWidget);
+        await enterMeasurement('72');
+        expect(backend.consumptionRequests.last['measurements'], {'length': 20});
+        await save(tester, state);
+        final writes = editing ? backend.editWrites : backend.orders;
+        expect(writes, hasLength(2));
+        final itemKey = editing ? 'addedPieces' : 'items';
+        expect(writes.first[itemKey].single['measurementCostQuoteVersion'], 'quote-71');
+        final item = writes.last[itemKey].single;
+        expect(item['productTypeId'], productTypeId);
+        expect(item['officialMeasurements'], [{'measurementFieldId': fieldId, 'value': 72}]);
+        expect(item['measurementCostQuoteVersion'], 'quote-72');
+        expect(editing ? item['measurements'] : jsonDecode(item['measurementSnapshot'] as String),
+          isNot(contains('_officialPricingField:$fieldId')));
+        expect(backend.requests,
+          contains('GET /pricing-engine/tailoring-measurements/$productTypeId'));
+      }, backend: backend, editOrderId: editing ? 81 : null);
+    });
+  }
+
+  testWidgets('pants quote binds catalog IDs and shows the full rejection',
+      (tester) async {
+    final backend = SalesBackend()..usePantsPricing = true;
+    await withSalesScreen(tester, (state) async {
+      await select(tester, state, 'A');
+      state.phoneFocusNode.requestFocus();
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pumpAndSettle();
+
+      final typeMenu = find.byKey(const ValueKey('sales-piece-type-0'));
+      await tester.ensureVisible(typeMenu);
+      final menu = tester.widget<DropdownMenu<String>>(typeMenu).menuController!;
+      if (!menu.isOpen) menu.open();
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(MenuItemButton, 'بنطلون'));
+      await tester.pumpAndSettle();
+      state.fabricCodeControllers[0].text = 'FA0001';
+
+      Future<void> enterMeasurements({required bool withWaist}) async {
+        final button = find.byKey(const ValueKey('sales-edit-measurements-0'));
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        final screen = find.byType(MeasurementEntryScreen);
+        Navigator.of(tester.element(screen)).pop({
+          'الطول': '24',
+          if (withWaist) 'الحزام': '22',
+          'الأرداف': '26',
+          'الركبة': '6',
+          'الفتحة': '5',
+        });
+        await tester.pumpAndSettle();
+      }
+
+      await enterMeasurements(withWaist: true);
+      const official = [
+        {'measurementFieldId': 54, 'value': 24},
+        {'measurementFieldId': 55, 'value': 22},
+      ];
+      expect(backend.quotes.last, containsPair('officialMeasurements', official));
+      expect(backend.quotes.last, containsPair('productTypeId', 7));
+      expect(backend.quotes.last, containsPair('fabricCode', 'FA0001'));
+      expect(backend.quotes.last, containsPair('consumption', 29));
+      expect(backend.consumptionRequests.last['measurements'], {
+        'length': 24, 'waist': 22, 'hips': 26, 'knee': 6, 'opening': 5,
+      });
+      expect(state.totalAmountController.text, '2401.33');
+      expect(find.text('2401.33'), findsWidgets);
+
+      await enterMeasurements(withWaist: false);
+      expect(backend.quotes.last['officialMeasurements'], [official.first]);
+      final reason = tester.widget<Text>(find.text(_pantsMissingWaist));
+      expect(reason.maxLines, isNull);
+      expect(reason.overflow, isNot(TextOverflow.ellipsis));
+      expect(find.text('29.00 بوصة'), findsOneWidget);
+      expect(state.totalAmountController.text, '0.00');
+      expect(backend.orders, isEmpty);
+    }, backend: backend);
   });
 
   test('order item reads full cost from reserved pricing metadata', () {
@@ -271,9 +425,7 @@ void main() {
       await state.searchCustomerByTerm('B');
       expect(state.currentCustomerId, 1);
       cash.complete(jsonResponse({'cashAccountId': 7}));
-      await tester.pumpAndSettle(const Duration(milliseconds: 100),
-          EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
-      await saving;
+        await finishSave(tester, saving);
       expect(backend.orders, hasLength(1));
       expect(state.saveState, SalesSaveState.savedLocked);
     }, backend: backend);
@@ -564,9 +716,14 @@ void main() {
 
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
-      final firstMeasurement = find.byType(TextFormField).first;
-      expect(Focus.of(tester.element(firstMeasurement)).hasFocus, isTrue);
-      Navigator.of(tester.element(find.byType(MeasurementEntryScreen))).pop(
+      final measurementScreen = find.byType(MeasurementEntryScreen);
+      expect(measurementScreen, findsOneWidget);
+      final firstMeasurement = tester.widget<EditableText>(find.descendant(
+        of: measurementScreen,
+        matching: find.byType(EditableText),
+      ).first);
+      expect(firstMeasurement.focusNode.hasPrimaryFocus, isTrue);
+      Navigator.of(tester.element(measurementScreen)).pop(
         {'الطول': '20'},
       );
       await tester.pumpAndSettle();
@@ -626,15 +783,13 @@ void main() {
       await tester.ensureVisible(find.byKey(const ValueKey('sales-add-piece')));
       await tester.tap(find.byKey(const ValueKey('sales-add-piece')));
       await tester.pumpAndSettle();
-      state.pieceTypes[1] = 'ثوب';
+        expectKeyFocused(tester, const ValueKey('sales-piece-type-1'));
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
       state.fabricCodeControllers[0].text = 'FAB-1';
       state.fabricCodeControllers[1].text = 'FAB-2';
-      tester
-          .widget<FilledButton>(
-              find.byKey(const ValueKey('sales-edit-measurements-1')))
-          .focusNode!
-          .requestFocus();
-      await tester.pump();
       expectKeyFocused(
           tester, const ValueKey('sales-edit-measurements-1'));
 
@@ -694,9 +849,17 @@ void expectKeyFocused(WidgetTester tester, Key key) {
 }
 
 Future<void> save(WidgetTester tester, dynamic state) async {
-  final Future<void> saving = state.saveOrder();
+  await finishSave(tester, state.saveOrder());
+}
+
+Future<void> finishSave(WidgetTester tester, Future<void> saving) async {
   await tester.pumpAndSettle(const Duration(milliseconds: 100),
       EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
+  final receiptPrompt = find.text('تم حفظ الطلب بنجاح. هل تريد طباعة إيصال الطلب الآن؟');
+  if (receiptPrompt.evaluate().isNotEmpty) {
+    Navigator.of(tester.element(receiptPrompt)).pop(false);
+    await tester.pumpAndSettle();
+  }
   await saving;
 }
 
@@ -749,9 +912,24 @@ http.Response jsonResponse(Object data, [int status = 200]) =>
   http.Response.bytes(utf8.encode(jsonEncode(data)), status,
         headers: {'content-type': 'application/json; charset=utf-8'});
 
+const _pantsMissingWaist = 'القياس الرسمي المطلوب للمجموعة 2 مفقود أو غير صالح أو مكرر.';
+
+const _pantsFields = [
+  (54, 'length', 'الطول'),
+  (55, 'waist', 'الحزام'),
+  (56, 'hips', 'الأرداف'),
+  (58, 'knee', 'الركبة'),
+  (59, 'opening', 'الفتحة'),
+];
+
 class SalesBackend {
   final orders = <Map<String, dynamic>>[];
   final requests = <String>[];
+  final quotes = <Map<String, dynamic>>[];
+  final consumptionRequests = <Map<String, dynamic>>[];
+  bool useOfficialPricingField = false;
+  bool usePantsPricing = false;
+  bool rejectNextQuote = false;
   Completer<http.Response>? nextMeasurement;
   Completer<http.Response>? nextSearch;
   Completer<http.Response>? cashLookup;
@@ -819,6 +997,7 @@ class SalesBackend {
         ));
       }
       editWrites.add(jsonDecode(request.body) as Map<String, dynamic>);
+      if (rejectNextQuote) return rejectStaleQuote();
       if (failNextEdit) {
         failNextEdit = false;
         throw http.ClientException('Response lost');
@@ -833,6 +1012,7 @@ class SalesBackend {
     }
     if (path == '/orders') {
       orders.add(jsonDecode(request.body) as Map<String, dynamic>);
+      if (rejectNextQuote) return rejectStaleQuote();
       if (failNextOrder) {
         failNextOrder = false;
         if (loseResponse) throw http.ClientException('Response lost');
@@ -853,10 +1033,45 @@ class SalesBackend {
       return jsonResponse(measurements(path.contains('/2/') ? '20' : '10'));
     }
     if (path == '/consumption-rules/evaluate') {
+      final input = jsonDecode(request.body) as Map<String, dynamic>;
+      consumptionRequests.add(input);
+      if (usePantsPricing && input['productTypeId'] == 7) {
+        return jsonResponse({'value': 29, 'unit': 'بوصة'});
+      }
       return jsonResponse({'value': 36, 'unit': 'Inch'});
     }
+    if (path.startsWith('/pricing-engine/tailoring-measurements/')) {
+      if (usePantsPricing && path.endsWith('/7')) {
+        return jsonResponse(_pantsReferenceFields.take(2).toList());
+      }
+      final fieldId = path.endsWith('/11') ? 216 : 116;
+      return jsonResponse(useOfficialPricingField ? [
+        {'measurementFieldId': fieldId, 'nameAr': 'الطول', 'unit': 'Inch', 'code': 'length'},
+      ] : []);
+    }
     if (path == '/pricing-engine/calculate') {
-      return jsonResponse({'isReady': true, 'inchPrice': 1, 'finalPriceTotal': 36});
+      final quote = jsonDecode(request.body) as Map<String, dynamic>;
+      quotes.add(quote);
+      final official = quote['officialMeasurements'] as List;
+      if (usePantsPricing && quote['productTypeId'] == 7) {
+        final isReady = official.any((field) => field['measurementFieldId'] == 55);
+        return jsonResponse({
+          'isReady': isReady,
+          'inchPrice': 30.5555555,
+          if (isReady) ...{
+            'operationalCostPerPiece': 1115,
+            'fabricCostPerPiece': 886.1111095,
+            'finalPriceTotal': 2401.3333314,
+            'measurementCostQuoteVersion': 'pants-quote',
+          } else
+            'reasons': [_pantsMissingWaist],
+        });
+      }
+      final value = official.isEmpty ? null : official.single['value'];
+      return jsonResponse({
+        'isReady': true, 'inchPrice': 1, 'finalPriceTotal': value == 71 ? 40 : 36,
+        if (value != null) 'measurementCostQuoteVersion': 'quote-$value',
+      });
     }
     if (path == '/settings/general-cash-account') {
       return cashLookup?.future ?? Future.value(jsonResponse({'cashAccountId': 7}));
@@ -868,10 +1083,43 @@ class SalesBackend {
         'createdAt': '2026-01-01T00:00:00Z'}]);
     }
     return jsonResponse({
-      'schemaVersion': 1, 'version': 'test',
-      'productTypes': [{'productTypeId': 10, 'code': 'THOBE', 'nameAr': 'ثوب', 'isActive': true}],
-      'measurementFields': [{'productTypeId': 10, 'code': 'length', 'nameAr': 'الطول'}],
+      'schemaVersion': 1,
+      'version': useOfficialPricingField ? 'official-pricing-test' : 'test',
+      'productTypes': [
+        {'productTypeId': 10, 'code': 'THOBE', 'nameAr': useOfficialPricingField ? 'ثوب قطري' : 'ثوب', 'isActive': true},
+        if (useOfficialPricingField)
+          {'productTypeId': 11, 'code': 'THOBE_HIJAZI', 'nameAr': 'ثوب حجازي', 'isActive': true},
+        if (usePantsPricing)
+          {'productTypeId': 7, 'code': 'PANTS', 'nameAr': 'بنطلون', 'isActive': true},
+      ],
+      'measurementFields': [
+        {'productTypeId': 10, 'code': 'length', 'nameAr': 'الطول'},
+        if (useOfficialPricingField)
+          {'productTypeId': 11, 'code': 'length', 'nameAr': 'الطول'},
+        if (usePantsPricing) ..._pantsReferenceFields,
+      ],
     });
+  }
+
+  List<Map<String, dynamic>> get _pantsReferenceFields => [
+        for (final (id, code, name) in _pantsFields)
+          {
+            'productTypeId': 7,
+            'measurementProfileId': 15,
+            'measurementFieldId': id,
+            'code': code,
+            'nameAr': name,
+            'unit': 'بوصة',
+            'isRequired': true,
+          },
+      ];
+
+  http.Response rejectStaleQuote() {
+    rejectNextQuote = false;
+    return jsonResponse({
+      'code': 'MeasurementCostQuoteStale',
+      'message': 'حدّث السعر واعتمده مجددًا قبل الحفظ.',
+    }, 400);
   }
 }
 
@@ -932,6 +1180,7 @@ Future<void> withSalesScreen(
   addTearDown(tester.view.resetDevicePixelRatio);
   final client = MockClient((backend ?? SalesBackend()).respond);
   await http.runWithClient(() async {
+    await SalesReferenceCache().forceRefresh();
     await tester.pumpWidget(MaterialApp(home: SalesScreen(editOrderId: editOrderId)));
     await tester.pumpAndSettle();
     final dynamic state = tester.state(find.byType(SalesScreen));

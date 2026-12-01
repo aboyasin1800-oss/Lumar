@@ -24,6 +24,9 @@ public class CreateOrderDto
 
 public sealed class CreateOrderItemDto
 {
+    public IReadOnlyList<LUMAR_ERP_API_V2.Services.OfficialPricingMeasurement>? OfficialMeasurements { get; init; }
+    [StringLength(64)] public string? MeasurementCostQuoteVersion { get; init; }
+
     [Required, StringLength(50)] public string? PieceType { get; init; }
     [Range(1, 1000)] public int Quantity { get; init; } = 1;
     [StringLength(50)] public string? FabricCode { get; init; }

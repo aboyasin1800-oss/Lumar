@@ -136,6 +136,10 @@ public sealed class OrdersController(IOrderService service, IAuthenticatedUserCo
         {
             return Conflict(new { error = "Conflict", message = exception.Message });
         }
+        catch (LUMAR_ERP_API_V2.Repositories.MeasurementCostQuoteStaleException exception)
+        {
+            return BadRequest(new { code = LUMAR_ERP_API_V2.Repositories.MeasurementCostQuoteStaleException.ErrorCode, message = exception.Message });
+        }
         catch (ArgumentException exception)
         {
             return BadRequest(new { message = exception.Message });
@@ -164,6 +168,10 @@ public sealed class OrdersController(IOrderService service, IAuthenticatedUserCo
             if (safeOrder.AdvancePayment > safeOrder.TotalAmount - safeOrder.DiscountAmount) return BadRequest("Advance payment cannot exceed the amount due.");
             var created = await service.CreateAsync(safeOrder, cancellationToken);
             return created is null ? NotFound("Customer does not exist.") : CreatedAtAction(nameof(GetOrder), new { id = created.OrderId }, created);
+        }
+        catch (LUMAR_ERP_API_V2.Repositories.MeasurementCostQuoteStaleException exception)
+        {
+            return BadRequest(new { code = LUMAR_ERP_API_V2.Repositories.MeasurementCostQuoteStaleException.ErrorCode, message = exception.Message });
         }
         catch (ArgumentException exception)
         {

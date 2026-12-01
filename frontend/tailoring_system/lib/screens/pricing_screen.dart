@@ -501,8 +501,10 @@ class _PricingCard extends StatelessWidget {
           if (result == null)
             const Text('أدخل بيانات المحاكاة واضغط احتساب المحاكاة لعرض السعر.',
                 style: TextStyle(color: UiPalette.textSoft))
-          else
+          else ...[
+            const Text('محاكاة التكاليف الأساسية فقط، دون قواعد القياسات.'),
             _ResultView(result: result!),
+          ],
         ]),
       );
 }

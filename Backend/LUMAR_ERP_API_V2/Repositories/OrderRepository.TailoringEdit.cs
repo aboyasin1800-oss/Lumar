@@ -417,6 +417,8 @@ public sealed partial class OrderRepository
 
         var quote = await pricingEngine.CalculateAsync(new PricingEngineRequestDto
         {
+            IsTailoringQuote = true,
+            OfficialMeasurements = addition.OfficialMeasurements,
             ProductTypeId = addition.ProductTypeId,
             FabricCode = fabricLine.FabricCode,
             Consumption = fabricLine.RequiredInches,
@@ -425,6 +427,7 @@ public sealed partial class OrderRepository
         }, cancellationToken);
         if (!quote.IsReady || quote.FinalPricePerPiece is null)
             throw new InvalidOperationException(string.Join(" ", quote.Reasons));
+        EnsureCurrentMeasurementCostQuote(addition.MeasurementCostQuoteVersion, quote);
         var fullCost = quote.FullCostPerPiece ?? quote.FullCostTotal;
         if (fullCost is null)
             throw new InvalidOperationException("محرك التسعير الرسمي لم يُرجع التكلفة الكاملة للقطعة.");

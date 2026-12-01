@@ -1,13 +1,16 @@
 using LUMAR_ERP_API_V2.DTOs.Inventory;
 using LUMAR_ERP_API_V2.DTOs.Pricing;
+using LUMAR_ERP_API_V2.Repositories;
 using LUMAR_ERP_API_V2.Utilities;
+using Microsoft.Data.SqlClient;
 
 namespace LUMAR_ERP_API_V2.Services;
 
 public sealed class PricingEngineService(
     IInventoryService inventoryService,
     IPieceCostManagementService pieceCostManagementService,
-    IPricingProfitSettingsService pricingProfitSettingsService) : IPricingEngineService
+    IPricingProfitSettingsService pricingProfitSettingsService,
+    MeasurementCostPricingRepository? measurementCosts = null) : IPricingEngineService
 {
     public async Task<PricingEngineResponseDto> CalculateAsync(
         PricingEngineRequestDto request,
@@ -76,7 +79,28 @@ public sealed class PricingEngineService(
             reasons.Add("تعذر احتساب السعر: نسبة الربح لا يمكن أن تكون سالبة.");
         }
 
-        var costs = (await pieceCostManagementService.GetAllAsync(cancellationToken))
+        MeasurementOperatingCosts? measurementResult = null;
+        if (request.IsTailoringQuote)
+        {
+            try
+            {
+                if (measurementCosts is null)
+                    throw new MeasurementCostException("خدمة قواعد تكاليف القياسات غير مهيأة.");
+                measurementResult = await measurementCosts.ResolveAsync(request.ProductTypeId, request.OfficialMeasurements, cancellationToken);
+            }
+            catch (MeasurementCostException exception)
+            {
+                reasons.Add(exception.Message);
+                return NotReady(request, fabricCode, unit, reasons, fabric, null, pieceProfitPercentage, globalProfitPercentage);
+            }
+            catch (SqlException)
+            {
+                reasons.Add("تعذر التحقق من إعداد قواعد تكاليف القياسات. أعد المحاولة أو راجع الإدارة.");
+                return NotReady(request, fabricCode, unit, reasons, fabric, null, pieceProfitPercentage, globalProfitPercentage);
+            }
+        }
+
+        var costs = measurementResult?.Costs ?? (await pieceCostManagementService.GetAllAsync(cancellationToken))
             .SingleOrDefault(item => item.ProductTypeId == request.ProductTypeId);
         if (costs is null)
         {
@@ -129,8 +153,27 @@ public sealed class PricingEngineService(
             calculation.FinalPricePerPiece,
             calculation.FinalPriceTotal,
             fabric.SourceTable,
-            "System_Settings: PieceTypeCost.*");
+            measurementResult is null ? "System_Settings: PieceTypeCost.*" : "PricingCostMatrices: Tailoring")
+        {
+            OperatingCostMatrixId = measurementResult?.CostMatrixId,
+            AppliedMeasurementCostBands = measurementResult?.AppliedBands,
+            MeasurementCostQuoteVersion = measurementResult is null ? null : Convert.ToHexString(
+                System.Security.Cryptography.SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    request.ProductTypeId, request.Quantity, FabricCode = normalizedCode, Consumption = QuoteNumber(request.Consumption),
+                    measurementResult.CostMatrixId,
+                    Bands = measurementResult.AppliedBands.Select(band => new
+                    {
+                        band.GroupNumber, band.GroupVersionId, band.BandId, band.MeasurementFieldId,
+                        Measurement = QuoteNumber(band.Measurement)
+                    }),
+                    Costs = new[] { costs.SewingCost, costs.ConsumablesCost, costs.IroningAndPackagingCost,
+                        costs.FixedOperatingCost, fabric.PricePerInch.Value, pieceProfitPercentage, globalProfitPercentage }.Select(QuoteNumber)
+                })))
+        };
     }
+
+    private static string QuoteNumber(decimal value) => value.ToString("G29", System.Globalization.CultureInfo.InvariantCulture);
 
     private static PricingEngineResponseDto NotReady(
         PricingEngineRequestDto request,

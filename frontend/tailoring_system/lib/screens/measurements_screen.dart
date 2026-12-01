@@ -12,6 +12,7 @@ class MeasurementEntryScreen extends StatefulWidget {
     required this.pieceType,
     required this.fields,
     this.initialValues = const {},
+    this.pricingFields = const {},
     this.onSave,
     super.key,
   });
@@ -19,6 +20,7 @@ class MeasurementEntryScreen extends StatefulWidget {
   final String pieceType;
   final List<String> fields;
   final Map<String, String> initialValues;
+  final Map<String, String> pricingFields;
   final Future<void> Function(Map<String, double> values)? onSave;
 
   @override
@@ -28,12 +30,13 @@ class MeasurementEntryScreen extends StatefulWidget {
 class _MeasurementEntryScreenState extends State<MeasurementEntryScreen> {
   late final Map<String, TextEditingController> _controllers;
   bool _saving = false;
+  List<String> get _fields => [...widget.fields, ...widget.pricingFields.keys];
 
   @override
   void initState() {
     super.initState();
     _controllers = {
-      for (final field in widget.fields)
+      for (final field in _fields)
         field: TextEditingController(
           text: widget.initialValues[field] == '---'
               ? ''
@@ -57,22 +60,25 @@ class _MeasurementEntryScreenState extends State<MeasurementEntryScreen> {
       final text = entry.value.text.trim();
       if (text.isEmpty) continue;
       final value = double.tryParse(text.replaceAll(',', '.'));
-      if (value == null || value < 0) {
+      if (value == null || !value.isFinite || value < 0) {
+        final label = widget.pricingFields[entry.key] ?? entry.key;
         ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('أدخل قيمة صحيحة لحقل ${entry.key}.')));
+            SnackBar(content: Text('أدخل قيمة صحيحة لحقل $label.')));
         return;
       }
-      numericValues[entry.key] = value;
+      if (!widget.pricingFields.containsKey(entry.key)) {
+        numericValues[entry.key] = value;
+      }
       enteredValues[entry.key] = text.replaceAll(',', '.');
     }
-    if (numericValues.isEmpty) {
+    if (enteredValues.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('أدخل قياسًا واحدًا على الأقل.')));
       return;
     }
     setState(() => _saving = true);
     try {
-      await widget.onSave?.call(numericValues);
+      if (numericValues.isNotEmpty) await widget.onSave?.call(numericValues);
       if (!mounted) return;
       Navigator.of(context).pop(enteredValues);
     } catch (error) {
@@ -111,21 +117,21 @@ class _MeasurementEntryScreenState extends State<MeasurementEntryScreen> {
                         return Wrap(
                           spacing: 16,
                           runSpacing: 16,
-                          children: widget.fields
+                          children: _fields
                               .map((field) => SizedBox(
                                     width: fieldWidth,
                                     child: TextFormField(
-                                      autofocus: field == widget.fields.first,
+                                      autofocus: field == _fields.first,
                                       controller: _controllers[field],
                                       keyboardType:
                                           const TextInputType.numberWithOptions(
                                               decimal: true),
                                       textInputAction:
-                                          field == widget.fields.last
+                                          field == _fields.last
                                               ? TextInputAction.done
                                               : TextInputAction.next,
                                       onFieldSubmitted: (_) {
-                                        if (field == widget.fields.last) {
+                                        if (field == _fields.last) {
                                           _save();
                                         }
                                       },
@@ -140,7 +146,8 @@ class _MeasurementEntryScreenState extends State<MeasurementEntryScreen> {
                                             ? const Color(0xFF168F86)
                                             : const Color(0xFF02E1B4);
                                         return InputDecoration(
-                                          labelText: field,
+                                            labelText:
+                                              widget.pricingFields[field] ?? field,
                                           filled: true,
                                           fillColor: isLight
                                               ? const Color(0xFFF8FAFC)

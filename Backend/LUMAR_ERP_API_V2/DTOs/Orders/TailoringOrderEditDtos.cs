@@ -40,6 +40,9 @@ public sealed record TailoringPiecePatch
 
 public sealed record TailoringNewPiece
 {
+    public IReadOnlyList<LUMAR_ERP_API_V2.Services.OfficialPricingMeasurement>? OfficialMeasurements { get; init; }
+    [StringLength(64)] public string? MeasurementCostQuoteVersion { get; init; }
+
     public Guid AddOperationId { get; init; }
     [Range(1, int.MaxValue)] public int ProductTypeId { get; init; }
     [Required, StringLength(50)] public string FabricCode { get; init; } = string.Empty;

@@ -1,4 +1,6 @@
 using System.Data;
+using System.Security.Cryptography;
+using System.Text.Json;
 using LUMAR_ERP_API_V2.Data;
 using LUMAR_ERP_API_V2.DTOs.Pricing;
 using Microsoft.Data.SqlClient;
@@ -9,7 +11,6 @@ public sealed class PieceCostManagementRepository(
     ReadOnlySqlConnectionFactory readOnlyConnections,
     OperationalSqlConnectionFactory operationalConnections) : IPieceCostManagementRepository
 {
-    private const string SewingCode = "OP_SEWING";
     private const string ConsumablesCode = "OP_CONSUMABLES";
     private const string IroningCode = "OP_IRON_PACK";
     private const string FixedCode = "OP_FIXED";
@@ -24,12 +25,15 @@ public sealed class PieceCostManagementRepository(
         "MonthlyFixedCostDepreciation"
     ];
 
-    public async Task<IReadOnlyList<PieceCostManagementDto>> GetAllAsync(CancellationToken cancellationToken)
+    public Task<IReadOnlyList<PieceCostManagementDto>> GetAllAsync(CancellationToken cancellationToken, bool includeVersion = false) =>
+        includeVersion ? ReadVersionedListAsync(cancellationToken) : ReadBaselineListAsync(cancellationToken);
+
+    private async Task<IReadOnlyList<PieceCostManagementDto>> ReadBaselineListAsync(CancellationToken cancellationToken)
     {
         await using var connection = readOnlyConnections.Create();
         await connection.OpenAsync(cancellationToken);
 
-        var settings = await ReadSettingsAsync(connection, cancellationToken);
+        var settings = await ReadMonthlySettingsAsync(connection, null, forUpdate: false, cancellationToken);
         const string sql = """
             WITH active_matrices AS (
                 SELECT CostMatrixId, ProductTypeId,
@@ -80,19 +84,51 @@ public sealed class PieceCostManagementRepository(
         return results;
     }
 
+    private async Task<IReadOnlyList<PieceCostManagementDto>> ReadVersionedListAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = readOnlyConnections.Create();
+        await connection.OpenAsync(cancellationToken);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+
+        var monthly = await ReadMonthlySettingsAsync(connection, transaction, forUpdate: false, cancellationToken);
+        const string sql = """
+            SELECT ProductTypeId FROM dbo.PricingProductTypes
+            WHERE IsActive=1 AND Category=N'Garment' AND Scope IN (N'Both',N'Tailoring')
+            ORDER BY NameAr, ProductTypeId;
+            """;
+        var productTypeIds = new List<int>();
+        await using (var command = new SqlCommand(sql, connection, transaction))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+                productTypeIds.Add(reader.GetInt32(0));
+        }
+
+        var results = new List<PieceCostManagementDto>(productTypeIds.Count);
+        foreach (var productTypeId in productTypeIds)
+        {
+            var (costs, _) = await ReadVersionedCostsAsync(connection, transaction, productTypeId, monthly, cancellationToken);
+            results.Add(costs);
+        }
+        await transaction.CommitAsync(cancellationToken);
+        return results;
+    }
+
     public async Task<PieceCostManagementDto?> UpdateAsync(
         int productTypeId,
         UpdatePieceCostManagementDto request,
+        string actor,
         CancellationToken cancellationToken)
     {
+        MeasurementCostPricingRepository.ValidateSewingCost(request.SewingCost);
         await using var connection = operationalConnections.Create();
         await connection.OpenAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
 
-        string? code = null;
+        var monthly = await ReadMonthlySettingsAsync(connection, transaction, forUpdate: true, cancellationToken);
         string? pieceName = null;
         const string productSql = """
-            SELECT Code, NameAr
+            SELECT NameAr
             FROM dbo.PricingProductTypes WITH (UPDLOCK,HOLDLOCK)
             WHERE ProductTypeId=@productTypeId AND IsActive=1
               AND Category=N'Garment' AND Scope IN (N'Both',N'Tailoring');
@@ -100,23 +136,19 @@ public sealed class PieceCostManagementRepository(
         await using (var productCommand = new SqlCommand(productSql, connection, transaction))
         {
             productCommand.Parameters.AddWithValue("@productTypeId", productTypeId);
-            await using var reader = await productCommand.ExecuteReaderAsync(cancellationToken);
-            if (await reader.ReadAsync(cancellationToken))
-            {
-                code = reader.GetString(0);
-                pieceName = reader.GetString(1);
-            }
+            pieceName = await productCommand.ExecuteScalarAsync(cancellationToken) as string;
         }
 
-        if (pieceName is null || code is null)
+        if (pieceName is null)
         {
             await transaction.RollbackAsync(cancellationToken);
             return null;
         }
 
+        var (current, matrixId) = await ReadVersionedCostsAsync(connection, transaction, productTypeId, monthly, cancellationToken);
+        MeasurementCostPricingRepository.EnsureCurrentVersion(current.Version!, request.ExpectedVersion);
+
         const string ensureItemsSql = """
-            IF NOT EXISTS (SELECT 1 FROM dbo.PricingCostItems WITH (UPDLOCK,HOLDLOCK) WHERE Code=@sewingCode)
-                INSERT INTO dbo.PricingCostItems (Code,NameAr,Category,CalculationMethod,Unit,IsActive,CreatedAt) VALUES (@sewingCode,N'تكلفة الخياطة',N'Operating',N'Fixed',N'Piece',1,SYSDATETIME());
             IF NOT EXISTS (SELECT 1 FROM dbo.PricingCostItems WITH (UPDLOCK,HOLDLOCK) WHERE Code=@consumablesCode)
                 INSERT INTO dbo.PricingCostItems (Code,NameAr,Category,CalculationMethod,Unit,IsActive,CreatedAt) VALUES (@consumablesCode,N'تكلفة الأدوات والمستهلكات',N'Operating',N'Fixed',N'Piece',1,SYSDATETIME());
             IF NOT EXISTS (SELECT 1 FROM dbo.PricingCostItems WITH (UPDLOCK,HOLDLOCK) WHERE Code=@ironingCode)
@@ -128,20 +160,6 @@ public sealed class PieceCostManagementRepository(
         {
             AddCostCodes(ensureCommand);
             await ensureCommand.ExecuteNonQueryAsync(cancellationToken);
-        }
-
-        int? matrixId;
-        const string findMatrixSql = """
-            SELECT TOP (1) CostMatrixId
-            FROM dbo.PricingCostMatrices WITH (UPDLOCK,HOLDLOCK)
-            WHERE ProductTypeId=@productTypeId AND Channel=N'Tailoring'
-              AND Status=N'Active' AND IsActive=1
-            ORDER BY Version DESC, CostMatrixId DESC;
-            """;
-        await using (var findCommand = new SqlCommand(findMatrixSql, connection, transaction))
-        {
-            findCommand.Parameters.AddWithValue("@productTypeId", productTypeId);
-            matrixId = await findCommand.ExecuteScalarAsync(cancellationToken) as int?;
         }
 
         if (matrixId is null)
@@ -167,24 +185,26 @@ public sealed class PieceCostManagementRepository(
             await updateCommand.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        await MeasurementCostPricingRepository.WriteSewingAsync(connection, transaction, productTypeId, matrixId,
+            current.SewingCost, request.SewingCost, actor, cancellationToken);
+
         const string replaceItemsSql = """
             DELETE mi
             FROM dbo.PricingCostMatrixItems mi
             INNER JOIN dbo.PricingCostItems ci ON ci.CostItemId=mi.CostItemId
             WHERE mi.CostMatrixId=@matrixId
-              AND ci.Code IN (@sewingCode,@consumablesCode,@ironingCode,@fixedCode);
+            AND ci.Code IN (@consumablesCode,@ironingCode,@fixedCode);
             INSERT INTO dbo.PricingCostMatrixItems (CostMatrixId,CostItemId,Quantity,UnitCost,AllocationPercentage,Sequence)
             SELECT @matrixId,CostItemId,CAST(1 AS decimal(18,4)),
-                   CASE Code WHEN @sewingCode THEN @sewingCost WHEN @consumablesCode THEN @consumablesCost WHEN @ironingCode THEN @ironingCost ELSE @fixedCost END,
+                 CASE Code WHEN @consumablesCode THEN @consumablesCost WHEN @ironingCode THEN @ironingCost ELSE @fixedCost END,
                    CAST(0 AS decimal(18,4)),
-                   CASE Code WHEN @sewingCode THEN 1 WHEN @consumablesCode THEN 2 WHEN @ironingCode THEN 3 ELSE 4 END
+                 CASE Code WHEN @consumablesCode THEN 2 WHEN @ironingCode THEN 3 ELSE 4 END
             FROM dbo.PricingCostItems
-            WHERE Code IN (@sewingCode,@consumablesCode,@ironingCode,@fixedCode);
+             WHERE Code IN (@consumablesCode,@ironingCode,@fixedCode);
             """;
         await using (var replaceCommand = new SqlCommand(replaceItemsSql, connection, transaction))
         {
             replaceCommand.Parameters.AddWithValue("@matrixId", matrixId.Value);
-            replaceCommand.Parameters.AddWithValue("@sewingCost", request.SewingCost);
             replaceCommand.Parameters.AddWithValue("@consumablesCost", request.ConsumablesCost);
             replaceCommand.Parameters.AddWithValue("@ironingCost", request.IroningAndPackagingCost);
             replaceCommand.Parameters.AddWithValue("@fixedCost", request.FixedOperatingCost);
@@ -216,25 +236,47 @@ public sealed class PieceCostManagementRepository(
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        monthly = await ReadMonthlySettingsAsync(connection, transaction, forUpdate: false, cancellationToken);
+        var (saved, _) = await ReadVersionedCostsAsync(connection, transaction, productTypeId, monthly, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        var saved = await GetAllAsync(cancellationToken);
-        return saved.SingleOrDefault(item => item.ProductTypeId == productTypeId);
+        return saved;
     }
 
-    private static async Task<Dictionary<string, string>> ReadSettingsAsync(
+    private static async Task<(PieceCostManagementDto Costs, int? MatrixId)> ReadVersionedCostsAsync(SqlConnection connection,
+        SqlTransaction transaction, int productTypeId, Dictionary<string, string> monthly, CancellationToken cancellationToken)
+    {
+        var (settings, baseline, matrixId) = await MeasurementCostPricingRepository.ReadSettingsAsync(connection, transaction, productTypeId, cancellationToken);
+        var expenses = MonthlyKeys.Select(key => Value(monthly, key)).ToArray();
+        var version = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { settings.Version, expenses })));
+        return (baseline with
+        {
+            Version = version,
+            MonthlyRent = expenses[0],
+            MonthlySalaries = expenses[1],
+            MonthlyElectricity = expenses[2],
+            MonthlyWater = expenses[3],
+            MonthlyInternet = expenses[4],
+            MonthlyDepreciation = expenses[5]
+        }, matrixId);
+    }
+
+    private static async Task<Dictionary<string, string>> ReadMonthlySettingsAsync(
         SqlConnection connection,
+        SqlTransaction? transaction,
+        bool forUpdate,
         CancellationToken cancellationToken)
     {
         var settings = new Dictionary<string, string>(StringComparer.Ordinal);
-        const string sql = """
+        var lockHint = forUpdate ? "WITH (UPDLOCK, HOLDLOCK)" : "";
+        var sql = $"""
             SELECT SettingName, SettingValue
-            FROM dbo.System_Settings
+            FROM dbo.System_Settings {lockHint}
                 WHERE SettingName IN (
                     N'MonthlyFixedCostRent', N'MonthlyFixedCostSalaries',
                     N'MonthlyFixedCostElectricity', N'MonthlyFixedCostWater',
                     N'MonthlyFixedCostInternet', N'MonthlyFixedCostDepreciation');
             """;
-        await using var command = new SqlCommand(sql, connection);
+        await using var command = new SqlCommand(sql, connection, transaction);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
@@ -275,7 +317,6 @@ public sealed class PieceCostManagementRepository(
 
     private static void AddCostCodes(SqlCommand command)
     {
-        command.Parameters.AddWithValue("@sewingCode", SewingCode);
         command.Parameters.AddWithValue("@consumablesCode", ConsumablesCode);
         command.Parameters.AddWithValue("@ironingCode", IroningCode);
         command.Parameters.AddWithValue("@fixedCode", FixedCode);

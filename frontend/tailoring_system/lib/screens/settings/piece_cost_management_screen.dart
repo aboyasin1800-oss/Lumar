@@ -1,11 +1,11 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 
+import '../../core/authenticated_api_client.dart';
 import '../../core/currency_formatter.dart';
 import '../../core/ui_palette.dart';
+import '../../services/auth_state.dart';
 import '../../services/currency_settings_service.dart';
+import 'measurement_cost_rules_editor.dart';
 
 class PieceCostManagementScreen extends StatefulWidget {
   const PieceCostManagementScreen({super.key});
@@ -16,10 +16,8 @@ class PieceCostManagementScreen extends StatefulWidget {
 }
 
 class _PieceCostManagementScreenState extends State<PieceCostManagementScreen> {
-  static const _baseUrl = String.fromEnvironment(
-    'LUMAR_API_URL',
-    defaultValue: 'http://127.0.0.1:5093',
-  );
+  static const _path = '/piece-cost-management';
+  late final _api = AuthenticatedApiClient(auth: AuthState.instance);
 
   late Future<List<_PieceCost>> _future;
   late Future<CurrencySettings> _currencyFuture;
@@ -41,12 +39,7 @@ class _PieceCostManagementScreenState extends State<PieceCostManagementScreen> {
   }
 
   Future<List<_PieceCost>> _load() async {
-    final response =
-        await http.get(Uri.parse('$_baseUrl/piece-cost-management'));
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw Exception('HTTP ${response.statusCode}');
-    }
-    final decoded = jsonDecode(response.body) as List;
+    final decoded = await _api.getList(_path);
     final items = decoded
         .whereType<Map<String, dynamic>>()
         .map(_PieceCost.fromJson)
@@ -64,47 +57,52 @@ class _PieceCostManagementScreenState extends State<PieceCostManagementScreen> {
 
   Future<void> _refresh() async {
     final future = _load();
-    setState(() => _future = future);
+    setState(() {
+      _future = future;
+    });
     await future;
   }
 
   Future<void> _save(_PieceCost value) async {
+    if (_saving) return;
+    if (!value.canSave) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('حدّث إعدادات القطعة قبل الحفظ.')),
+      );
+      return;
+    }
     setState(() => _saving = true);
     try {
-      final response = await http.put(
-        Uri.parse('$_baseUrl/piece-cost-management/${value.productTypeId}'),
-        headers: const {'Content-Type': 'application/json'},
-        body: jsonEncode(value.toRequest()),
-      );
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw Exception('HTTP ${response.statusCode}');
-      }
       final saved = _PieceCost.fromJson(
-        jsonDecode(response.body) as Map<String, dynamic>,
+        await _api.putObject('$_path/${value.productTypeId}', value.toRequest()),
       );
+      if (!mounted) return;
       setState(() {
         _selected = saved;
-        _future = _future.then(
-          (items) => items
-              .map((item) =>
-                  item.productTypeId == saved.productTypeId ? saved : item)
-              .toList(),
-        );
+        _future = _load();
       });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('تم حفظ تكاليف ${saved.pieceName}.')),
+      );
+    } on ApiClientException catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تم حفظ تكاليف ${saved.pieceName}.')),
-        );
-      }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تعذر حفظ تكاليف القطعة.')),
+          SnackBar(content: Text(error.message)),
         );
       }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  Future<void> _openRules(_PieceCost selected) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => MeasurementCostRulesEditor(
+        productTypeId: selected.productTypeId,
+        pieceName: selected.pieceName,
+      ),
+    ));
+    if (mounted) await _refresh();
   }
 
   @override
@@ -157,6 +155,7 @@ class _PieceCostManagementScreenState extends State<PieceCostManagementScreen> {
                 saving: _saving,
                 onSelected: (value) => setState(() => _selected = value),
                 onSave: _save,
+                onOpenRules: () => _openRules(selected),
               );
             },
           );
@@ -174,6 +173,7 @@ class _CostWorkspace extends StatefulWidget {
     required this.saving,
     required this.onSelected,
     required this.onSave,
+    required this.onOpenRules,
   });
 
   final List<_PieceCost> items;
@@ -182,6 +182,7 @@ class _CostWorkspace extends StatefulWidget {
   final bool saving;
   final ValueChanged<_PieceCost> onSelected;
   final Future<void> Function(_PieceCost value) onSave;
+  final VoidCallback onOpenRules;
 
   @override
   State<_CostWorkspace> createState() => _CostWorkspaceState();
@@ -352,6 +353,13 @@ class _CostWorkspaceState extends State<_CostWorkspace> {
                 ),
               ),
               const SizedBox(height: 16),
+              FilledButton.tonalIcon(
+                onPressed: widget.saving ? null : widget.onOpenRules,
+                icon: const Icon(Icons.rule),
+                label: const Text('إدارة قواعد التكاليف حسب القياسات'),
+                style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+              ),
+              const SizedBox(height: 16),
               Align(
                 alignment: Alignment.centerLeft,
                 child: FilledButton.icon(
@@ -491,6 +499,7 @@ class _PieceCost {
     required this.productTypeId,
     required this.code,
     required this.pieceName,
+    this.version,
     required this.sewingCost,
     required this.consumablesCost,
     required this.ironingAndPackagingCost,
@@ -506,6 +515,7 @@ class _PieceCost {
   final int productTypeId;
   final String code;
   final String pieceName;
+  final String? version;
   final double sewingCost;
   final double consumablesCost;
   final double ironingAndPackagingCost;
@@ -537,6 +547,7 @@ class _PieceCost {
         productTypeId: json['productTypeId'] as int? ?? 0,
         code: json['code']?.toString() ?? '',
         pieceName: json['pieceName']?.toString() ?? '',
+      version: json['version'] as String?,
         sewingCost: _numberValue(json['sewingCost']),
         consumablesCost: _numberValue(json['consumablesCost']),
         ironingAndPackagingCost: _numberValue(json['ironingAndPackagingCost']),
@@ -562,12 +573,18 @@ class _PieceCost {
         'monthlyDepreciation': monthlyDepreciation,
       };
 
-  Map<String, double> toRequest() => editableValues;
+  bool get canSave => version?.isNotEmpty ?? false;
+
+  Map<String, dynamic> toRequest() => {
+        ...editableValues,
+        'expectedVersion': version,
+      };
 
   _PieceCost withValues(Map<String, double> values) => _PieceCost(
         productTypeId: productTypeId,
         code: code,
         pieceName: pieceName,
+        version: version,
         sewingCost: values['sewingCost'] ?? sewingCost,
         consumablesCost: values['consumablesCost'] ?? consumablesCost,
         ironingAndPackagingCost:

@@ -1,9 +1,16 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
+using LUMAR_ERP_API_V2.Services;
 
 namespace LUMAR_ERP_API_V2.DTOs.Pricing;
 
 public sealed class PricingEngineRequestDto
 {
+    [JsonIgnore]
+    public bool IsTailoringQuote { get; set; }
+
+    public IReadOnlyList<OfficialPricingMeasurement>? OfficialMeasurements { get; init; }
+
     [Range(1, int.MaxValue)]
     public int ProductTypeId { get; init; }
 
@@ -52,4 +59,9 @@ public sealed record PricingEngineResponseDto(
     decimal? FinalPricePerPiece,
     decimal? FinalPriceTotal,
     string? FabricSource,
-    string? OperatingCostSource);
+    string? OperatingCostSource)
+{
+    public int? OperatingCostMatrixId { get; init; }
+    public IReadOnlyList<AppliedMeasurementCostBand>? AppliedMeasurementCostBands { get; init; }
+    public string? MeasurementCostQuoteVersion { get; init; }
+}

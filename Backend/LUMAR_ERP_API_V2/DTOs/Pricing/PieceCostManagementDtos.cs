@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 
 namespace LUMAR_ERP_API_V2.DTOs.Pricing;
 
@@ -15,10 +16,16 @@ public sealed record PieceCostManagementDto(
     decimal MonthlyElectricity,
     decimal MonthlyWater,
     decimal MonthlyInternet,
-    decimal MonthlyDepreciation);
+    decimal MonthlyDepreciation)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Version { get; init; }
+}
 
 public sealed class UpdatePieceCostManagementDto
 {
+    public string? ExpectedVersion { get; init; }
+
     [Range(typeof(decimal), "0", "99999999999999.9999")]
     public decimal SewingCost { get; init; }
 

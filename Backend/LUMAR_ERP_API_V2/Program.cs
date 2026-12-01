@@ -155,6 +155,7 @@ builder.Services.AddScoped<IPrintingService, PrintingService>();
 builder.Services.AddScoped<ICodePrefixSettingsService, CodePrefixSettingsService>();
 builder.Services.AddScoped<IPieceCostSettingService, PieceCostSettingService>();
 builder.Services.AddScoped<IPieceCostManagementService, PieceCostManagementService>();
+builder.Services.AddScoped<MeasurementCostPricingRepository>();
 builder.Services.AddScoped<IPricingProfitSettingsService, PricingProfitSettingsService>();
 builder.Services.AddScoped<IPricingEngineService, PricingEngineService>();
 builder.Services.AddScoped<IConsumptionRulesService, ConsumptionRulesService>();

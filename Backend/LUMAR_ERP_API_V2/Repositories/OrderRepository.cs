@@ -11,6 +11,12 @@ using Microsoft.Data.SqlClient;
 
 namespace LUMAR_ERP_API_V2.Repositories;
 
+public sealed class MeasurementCostQuoteStaleException()
+    : ArgumentException("تغيّر عرض تكلفة القطعة. حدّث السعر واعتمده مجددًا قبل الحفظ.")
+{
+    public const string ErrorCode = "MeasurementCostQuoteStale";
+}
+
 public sealed partial class OrderRepository(ReadOnlySqlConnectionFactory connections, OperationalSqlConnectionFactory operationalConnections, IConsumptionRulesRepository? consumptionRules = null, IPricingEngineService? pricingEngine = null, IPiecePointSettingsRepository? pointSettings = null, ILoyaltyManagementSettingsRepository? loyaltySettings = null) : IOrderRepository, ITailoringOrderEditRepository
 {
     public async Task<IReadOnlyList<OrderListDto>> GetListAsync(CancellationToken cancellationToken)
@@ -110,6 +116,8 @@ public sealed partial class OrderRepository(ReadOnlySqlConnectionFactory connect
                 var item = order.Items[itemIndex];
                 var quote = await pricingEngine.CalculateAsync(new PricingEngineRequestDto
                 {
+                    IsTailoringQuote = true,
+                    OfficialMeasurements = item.OfficialMeasurements,
                     ProductTypeId = item.ProductTypeId,
                     FabricCode = fabricLines[itemIndex].FabricCode,
                     Consumption = fabricLines[itemIndex].RequiredInches / item.Quantity,
@@ -118,6 +126,7 @@ public sealed partial class OrderRepository(ReadOnlySqlConnectionFactory connect
                 }, cancellationToken);
                 if (!quote.IsReady || quote.FinalPricePerPiece is null)
                     throw new ArgumentException(string.Join(" ", quote.Reasons));
+                EnsureCurrentMeasurementCostQuote(item.MeasurementCostQuoteVersion, quote);
                 quotes.Add(quote);
                 var pointSetting = pointSettings is null ? null : await pointSettings.GetActiveProductPointSettingAsync(item.ProductTypeId, cancellationToken);
                 pointBases.Add(PiecePointsEngine.CalculateForItem(pointSetting, 1m, 0m, pointsEnabled));
@@ -1502,6 +1511,12 @@ public sealed partial class OrderRepository(ReadOnlySqlConnectionFactory connect
         command.Parameters.AddWithValue("@number", pieceNumber);
         command.Parameters.AddWithValue("@created", now);
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
+    }
+
+    private static void EnsureCurrentMeasurementCostQuote(string? acceptedVersion, PricingEngineResponseDto quote)
+    {
+        if (!string.Equals(acceptedVersion, quote.MeasurementCostQuoteVersion, StringComparison.Ordinal))
+            throw new MeasurementCostQuoteStaleException();
     }
 
     private static async Task InsertPieceSaleValueAsync(SqlConnection connection, SqlTransaction transaction,
