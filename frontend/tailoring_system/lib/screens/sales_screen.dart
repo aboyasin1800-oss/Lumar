@@ -170,8 +170,10 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   String discountAmount = '0.00';
   String remainingAmount = '0.00';
   String deliveryDate = '';
-  String profitPercentage = '12';
-  String profitAmount = '1200';
+  String profitPercentage = '0';
+  String profitAmount = '0.00';
+  double _officialGlobalProfitPercentage = 0;
+  bool _savingGlobalProfitPercentage = false;
   String activeOrdersCount = '3';
   String totalOrdersCount = '0';
   String todayOrdersCount = '0';
@@ -313,7 +315,88 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     profitAmountController.text = profitAmount;
     _fillCustomerControllers();
     unawaited(_loadOrderStatistics());
+    unawaited(_loadOfficialGlobalProfitPercentage());
     unawaited(_initializeScreenData());
+  }
+
+  Future<double> _readOfficialGlobalProfitPercentage() async {
+    final response = await http.get(
+        Uri.parse('$_baseUrl/pricing-engine/profit-settings'));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw http.ClientException('تعذر تحميل نسبة الربح العامة.');
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('تعذر قراءة نسبة الربح العامة.');
+    }
+    return (decoded['globalProfitPercentage'] as num?)?.toDouble() ?? 0;
+  }
+
+  Future<void> _loadOfficialGlobalProfitPercentage() async {
+    try {
+      final value = await _readOfficialGlobalProfitPercentage();
+      if (!mounted) return;
+      setState(() {
+        _officialGlobalProfitPercentage = value;
+        profitPercentage = value.toStringAsFixed(2);
+        profitPercentageController.text = profitPercentage;
+      });
+    } catch (error) {
+      debugPrint('Failed to load global profit percentage: $error');
+    }
+  }
+
+  Future<void> _saveGlobalProfitPercentage() async {
+    if (_savingGlobalProfitPercentage) return;
+    final value = double.tryParse(
+        profitPercentageController.text.trim().replaceAll(',', '.'));
+    if (value == null || value < 0) {
+      profitPercentageController.text =
+          _officialGlobalProfitPercentage.toStringAsFixed(2);
+      _showMessage('نسبة الربح العامة يجب أن تكون رقمًا غير سالب.');
+      return;
+    }
+    setState(() => _savingGlobalProfitPercentage = true);
+    try {
+      final response = await http.put(
+        Uri.parse('$_baseUrl/pricing-engine/profit-settings/global'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'profitPercentage': value}),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        String? message;
+        if (response.body.isNotEmpty) {
+          final decoded = jsonDecode(response.body);
+          if (decoded is Map) message = decoded['message']?.toString();
+        }
+        throw http.ClientException(message ?? 'تعذر حفظ نسبة الربح العامة.');
+      }
+      final officialValue = await _readOfficialGlobalProfitPercentage();
+      if (!mounted) return;
+      setState(() {
+        _officialGlobalProfitPercentage = officialValue;
+        profitPercentage = officialValue.toStringAsFixed(2);
+        profitPercentageController.text = profitPercentage;
+      });
+      final activeIndices = _activePieceIndices
+          .where((index) =>
+              index < piecesCount && pieceTypes[index].trim().isNotEmpty)
+          .toList()
+        ..sort();
+      await Future.wait(activeIndices.map(_schedulePricing));
+    } catch (error) {
+      if (mounted) {
+        profitPercentageController.text =
+            _officialGlobalProfitPercentage.toStringAsFixed(2);
+        _showMessage(error is http.ClientException && error.message.isNotEmpty
+            ? error.message
+            : 'تعذر حفظ نسبة الربح العامة.');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _savingGlobalProfitPercentage = false);
+      }
+    }
   }
 
   Future<void> _loadOrderStatistics() async {
@@ -1311,8 +1394,20 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       (sum, quote) =>
           sum + (quote?.isReady == true ? quote!.finalPriceTotal : 0),
     );
+    var profit = 0.0;
+    for (var index = 0; index < _pricingQuotes.length; index++) {
+      final quote = _pricingQuotes[index];
+      final quantity = int.tryParse(quantityControllers[index].text.trim()) ?? 0;
+      if (quote?.isReady == true && quantity > 0) {
+        profit += (quote!.pieceProfitValuePerPiece +
+                quote.globalProfitValuePerPiece) *
+            quantity;
+      }
+    }
     totalAmountController.text = total.toStringAsFixed(2);
     totalAmount = totalAmountController.text;
+    profitAmountController.text = profit.toStringAsFixed(2);
+    profitAmount = profitAmountController.text;
     _updateRemainingAmount('');
   }
 
@@ -1592,13 +1687,6 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         for (final entry in draft.measurements.entries)
           entry.key: Map<String, String>.from(entry.value),
       });
-  }
-
-  void _updateProfitAmount() {
-    final percent = double.tryParse(profitPercentageController.text) ?? 0;
-    final base = double.tryParse(totalAmount) ?? 0;
-    profitAmount = (base * percent / 100).toStringAsFixed(2);
-    profitAmountController.text = profitAmount;
   }
 
   void _syncPieceTypesWithCount() {
@@ -2037,6 +2125,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     setState(() => _isRefreshingOfficialCatalog = true);
     try {
       await _loadOfficialMeasurementFields(forceRefresh: true);
+      await _loadOfficialGlobalProfitPercentage();
       if (mounted) {
         _showMessage(
             'تم تحديث أنواع القطع والقياسات والقواعد من المصدر الرسمي.');
@@ -2995,7 +3084,10 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
             _statInput(context, 'LUMAR ERP ', profitAmountController,
                 readOnly: true),
             _statInput(context, 'LUMAR ', profitPercentageController,
-                suffix: '%', onChanged: (_) => _updateProfitAmount()),
+                suffix: '%',
+                readOnly: _savingGlobalProfitPercentage,
+                onEditingComplete: () =>
+                    unawaited(_saveGlobalProfitPercentage())),
           ];
           final columns = constraints.maxWidth < 900 ? 2 : 6;
           const spacing = 6.0;
@@ -3015,7 +3107,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       BuildContext context, String label, TextEditingController controller,
       {bool readOnly = false,
       String? suffix,
-      ValueChanged<String>? onChanged}) {
+      ValueChanged<String>? onChanged,
+      VoidCallback? onEditingComplete}) {
     final theme = Theme.of(context);
     final colors = _colors(context);
     final isLightTheme = theme.brightness == Brightness.light;
@@ -3037,6 +3130,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
             controller: controller,
             readOnly: readOnly,
             onChanged: onChanged,
+            onEditingComplete: onEditingComplete,
+            textInputAction: TextInputAction.done,
             textAlign: TextAlign.center,
             keyboardType: TextInputType.number,
             style: UiPalette.adaptiveTextStyle(
@@ -4343,6 +4438,8 @@ class _SalesPricingQuote {
     required this.reason,
     required this.inchPrice,
     required this.finalPriceTotal,
+    required this.pieceProfitValuePerPiece,
+    required this.globalProfitValuePerPiece,
   });
 
   factory _SalesPricingQuote.fromJson(Map<String, dynamic> json) {
@@ -4354,6 +4451,10 @@ class _SalesPricingQuote {
           reasons?.isNotEmpty == true ? reasons! : 'تعذر احتساب سعر القطعة.',
       inchPrice: (json['inchPrice'] as num?)?.toDouble() ?? 0,
       finalPriceTotal: (json['finalPriceTotal'] as num?)?.toDouble() ?? 0,
+      pieceProfitValuePerPiece:
+          (json['pieceProfitValuePerPiece'] as num?)?.toDouble() ?? 0,
+      globalProfitValuePerPiece:
+          (json['globalProfitValuePerPiece'] as num?)?.toDouble() ?? 0,
     );
   }
 
@@ -4362,12 +4463,16 @@ class _SalesPricingQuote {
         reason: reason,
         inchPrice: 0,
         finalPriceTotal: 0,
+        pieceProfitValuePerPiece: 0,
+        globalProfitValuePerPiece: 0,
       );
 
   final bool isReady;
   final String reason;
   final double inchPrice;
   final double finalPriceTotal;
+  final double pieceProfitValuePerPiece;
+  final double globalProfitValuePerPiece;
 }
 
 class _SalesDraft {
