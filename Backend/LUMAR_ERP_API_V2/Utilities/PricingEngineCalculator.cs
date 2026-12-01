@@ -59,13 +59,15 @@ public static class PricingEngineCalculator
         decimal globalProfitPercentage,
         int quantity)
     {
-        if (consumptionPerPiece < 0 || inchPrice < 0 || sewingCost < 0 ||
-            consumablesCost < 0 || ironingAndPackagingCost < 0 ||
-            fixedOperatingCost < 0 || pieceProfitPercentage < 0 ||
-            globalProfitPercentage < 0 || quantity <= 0)
-        {
-            throw new ArgumentOutOfRangeException();
-        }
+        ArgumentOutOfRangeException.ThrowIfNegative(consumptionPerPiece);
+        ArgumentOutOfRangeException.ThrowIfNegative(inchPrice);
+        ArgumentOutOfRangeException.ThrowIfNegative(sewingCost);
+        ArgumentOutOfRangeException.ThrowIfNegative(consumablesCost);
+        ArgumentOutOfRangeException.ThrowIfNegative(ironingAndPackagingCost);
+        ArgumentOutOfRangeException.ThrowIfNegative(fixedOperatingCost);
+        ArgumentOutOfRangeException.ThrowIfNegative(pieceProfitPercentage);
+        ArgumentOutOfRangeException.ThrowIfNegative(globalProfitPercentage);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(quantity);
 
         var fabricCostPerPiece = consumptionPerPiece * inchPrice;
         var operationalCostPerPiece = sewingCost + consumablesCost +

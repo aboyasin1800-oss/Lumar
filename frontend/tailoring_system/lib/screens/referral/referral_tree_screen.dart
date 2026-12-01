@@ -1051,8 +1051,6 @@ class _ReferralTreeScreenState extends State<ReferralTreeScreen> {
                           return const SizedBox.shrink();
                         }
 
-                        final isSelected =
-                            _selectedCustomerId == node.customerId;
                         final isRoot = node.customerId == rootNode.customerId;
                         final offset = entry.value;
                         final expanded =

@@ -420,7 +420,7 @@ public sealed partial class OrderRepository(ReadOnlySqlConnectionFactory connect
     private static IReadOnlyList<string> ResolveCompletedStages(OrderTrackingDto dto)
         => dto.PieceProgressPercent is not null
             ? dto.PieceProgressPercent.Value > 0m
-                ? new[] { dto.CurrentStage }.Where(stage => !string.IsNullOrWhiteSpace(stage)).ToList()
+                ? new[] { dto.CurrentStage ?? string.Empty }.Where(stage => !string.IsNullOrWhiteSpace(stage)).ToList()
                 : Array.Empty<string>()
             : Array.Empty<string>();
 
@@ -1695,7 +1695,15 @@ public sealed partial class OrderRepository(ReadOnlySqlConnectionFactory connect
 
     private static void ThrowIfBalanceWaiverUnavailable() => throw new InvalidOperationException("هذه العملية غير متاحة حتى اعتماد عقدها المحاسبي.");
 
-    private static void AddNullable(SqlCommand command, string name, object? value) => command.Parameters.AddWithValue(name, value is string text ? (string.IsNullOrWhiteSpace(text) ? DBNull.Value : text.Trim()) : value ?? DBNull.Value);
+    private static void AddNullable(SqlCommand command, string name, object? value)
+    {
+        if (value is string text)
+        {
+            value = string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+        }
+
+        command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+    }
 
     private async Task<IReadOnlyList<T>> QueryAsync<T>(string sql, Func<SqlDataReader, T> map, int? orderId, CancellationToken cancellationToken)
     {

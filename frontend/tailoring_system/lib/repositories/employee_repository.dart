@@ -28,7 +28,7 @@ class EmployeeRepository {
   static List<dynamic> _coerceList(dynamic value) {
     if (value is List) return value;
     if (value is Map) {
-      final typed = Map<String, dynamic>.from(value as Map);
+      final typed = Map<String, dynamic>.from(value);
       final candidates = <String>['routes', 'data', 'items', 'result', 'results', 'options', 'rates'];
       for (final key in candidates) {
         final candidate = typed[key];
@@ -83,7 +83,7 @@ class EmployeeRepository {
     for (final rawEntry in routeEntries) {
       if (rawEntry is! Map<String, dynamic>) {
         if (rawEntry is Map) {
-          final typed = Map<String, dynamic>.from(rawEntry as Map);
+          final typed = Map<String, dynamic>.from(rawEntry);
           final identity = _extractProductTypeIdentity(typed);
           final productTypeId = int.tryParse(identity['productTypeId'] ?? '');
           if (productTypeId == null || productTypeId <= 0) continue;

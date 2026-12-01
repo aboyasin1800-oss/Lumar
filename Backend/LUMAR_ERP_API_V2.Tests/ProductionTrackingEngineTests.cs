@@ -54,6 +54,25 @@ public class ProductionTrackingEngineTests : IDisposable
     }
 
     [Fact]
+    public void ShouldKeepOnlyCanonicalStagesInCanonicalOrder()
+    {
+        var method = typeof(ProductionTrackingEngine).GetMethod("ParseRouteEntry", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(method);
+
+        using var document = JsonDocument.Parse("""
+        {
+          "productTypeId": 4,
+          "stages": ["assembly", "Quality", "Ironing", "Buttons", "Sewing", "cutting", "Printing", " FabricPrep ", "Cutting", "Unknown", "OrderCreated"]
+        }
+        """);
+
+        var result = Assert.IsType<KeyValuePair<string, string[]>>(method.Invoke(null, [document.RootElement]));
+
+        Assert.Equal("4", result.Key);
+        Assert.Equal(new[] { "Printing", "FabricPrep", "Cutting", "Sewing", "Buttons", "Ironing", "Quality", "Assembly" }, result.Value);
+    }
+
+    [Fact]
     public void ShouldHonorCustomRouteByRemovingButtonsFromShirt()
     {
         var method = typeof(SettingsRepository).GetMethod("ParseRouteEntry", BindingFlags.NonPublic | BindingFlags.Static);

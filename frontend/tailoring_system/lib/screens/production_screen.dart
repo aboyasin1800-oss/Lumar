@@ -2200,7 +2200,6 @@ class _SelectedPeriodSummary extends StatelessWidget {
 
   List<_PieceTypeCardData> _cardsForSelectedPeriod() {
     final selected = <Map<String, dynamic>>[];
-    final now = DateTime.now();
 
     if (daily.isNotEmpty) {
       try {
@@ -2498,7 +2497,7 @@ class _ProductionPieceDetailsScreenState
       try {
         route = await api.getPieceRouteByTrackingCode(trackingCode);
         debugPrint(
-            'Manual tracking route DEBUG: trackingCode=$trackingCode, route=${route ?? 'null'}');
+            'Manual tracking route DEBUG: trackingCode=$trackingCode, route=$route');
       } catch (error, stackTrace) {
         debugPrint(
             'Manual tracking route ERROR: trackingCode=$trackingCode, error=$error');
@@ -2566,7 +2565,6 @@ class _ProductionPieceDetailsScreenState
       return;
     }
 
-    final scannerCode = '';
     if (!mounted) return;
     final confirmed = await showDialog<bool>(
       context: context,

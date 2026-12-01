@@ -19,19 +19,6 @@ public static class ProductionTrackingEngine
         "Assembly"
     ];
 
-    private static readonly HashSet<string> AllowedStages =
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            "Printing",
-            "FabricPrep",
-            "Cutting",
-            "Sewing",
-            "Buttons",
-            "Ironing",
-            "Quality",
-            "Assembly"
-        };
-
     public static string ResolveRouteKey(string? pieceType)
     {
         return int.TryParse(pieceType?.Trim(), out var productTypeId) && productTypeId > 0
@@ -43,6 +30,12 @@ public static class ProductionTrackingEngine
         productTypeId > 0 && ResolveRoutes().TryGetValue(productTypeId.ToString(), out var route)
             ? route
             : Array.Empty<string>();
+
+    public static IReadOnlyList<string> GetRoute(string? pieceType)
+    {
+        var routeKey = ResolveRouteKey(pieceType);
+        return int.TryParse(routeKey, out var productTypeId) ? GetRoute(productTypeId) : Array.Empty<string>();
+    }
 
     public static string? GetFirstActiveStage(int productTypeId) => GetFirstActiveStage(GetRoute(productTypeId));
 
@@ -65,12 +58,6 @@ public static class ProductionTrackingEngine
         }
 
         return null;
-    }
-
-    public static IReadOnlyList<string> GetRoute(string? pieceType)
-    {
-        var routeKey = ResolveRouteKey(pieceType);
-        return int.TryParse(routeKey, out var productTypeId) ? GetRoute(productTypeId) : Array.Empty<string>();
     }
 
     public static string? GetNextStage(int productTypeId, string? currentStage) =>
@@ -246,7 +233,7 @@ public static class ProductionTrackingEngine
             return 0m;
         }
 
-        var normalizedCompleted = completedStages?
+        IReadOnlyList<string?> normalizedCompleted = completedStages?
             .Select(NormalizeStage)
             .Where(stage => !string.IsNullOrWhiteSpace(stage))
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -445,33 +432,9 @@ public static class ProductionTrackingEngine
 
     private static string[] CanonicalizeStages(IReadOnlyList<string> rawStages)
     {
-        var unique = rawStages
-            .Select(NormalizeStage)
-            .OfType<string>()
-            .Where(stage => AllowedStages.Contains(stage))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        if (unique.Count == 0)
-        {
-            return Array.Empty<string>();
-        }
-
-        var ordered = new List<string>();
-        foreach (var stage in CanonicalStages)
-        {
-            if (unique.Contains(stage, StringComparer.OrdinalIgnoreCase))
-            {
-                ordered.Add(stage);
-            }
-        }
-
-        if (ordered.Count > 0)
-        {
-            return ordered.ToArray();
-        }
-
-        return unique.ToArray();
+        return CanonicalStages
+            .Intersect(rawStages.Select(NormalizeStage).OfType<string>(), StringComparer.OrdinalIgnoreCase)
+            .ToArray();
     }
 
     private static bool TryReadArray(JsonElement element, out JsonElement values, params string[] propertyNames)
@@ -530,22 +493,7 @@ public static class ProductionTrackingEngine
         if (string.IsNullOrWhiteSpace(stage)) return null;
 
         var trimmed = stage.Trim();
-        return trimmed switch
-        {
-            "New" => "New",
-            "OrderCreated" => "New",
-            "Printing" => "Printing",
-            "FabricPrep" => "FabricPrep",
-            "Cutting" => "Cutting",
-            "Sewing" => "Sewing",
-            "Buttons" => "Buttons",
-            "Ironing" => "Ironing",
-            "Quality" => "Quality",
-            "Assembly" => "Assembly",
-            "Ready" => "Ready",
-            "Delivery" => "Delivery",
-            _ => trimmed
-        };
+        return trimmed == "OrderCreated" ? "New" : trimmed;
     }
 
     private static int IndexOf(IReadOnlyList<string> route, string? stage)

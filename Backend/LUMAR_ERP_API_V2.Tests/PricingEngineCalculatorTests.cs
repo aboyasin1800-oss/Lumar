@@ -98,18 +98,23 @@ public sealed class PricingEngineCalculatorTests
         Assert.Equal(990m, result.FinalPriceTotal);
     }
 
-    [Fact]
-    public void Rejects_negative_percentages()
+    [Theory]
+    [InlineData(-1, 0, 1, "pieceProfitPercentage")]
+    [InlineData(0, -1, 1, "globalProfitPercentage")]
+    [InlineData(0, 0, 0, "quantity")]
+    [InlineData(0, 0, -1, "quantity")]
+    public void Rejects_negative_percentages_and_nonpositive_quantity(
+        int pieceProfitPercentage, int globalProfitPercentage, int quantity, string parameterName)
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => PricingEngineCalculator.Calculate(
+        Assert.Throws<ArgumentOutOfRangeException>(parameterName, () => PricingEngineCalculator.Calculate(
             consumptionPerPiece: 1,
             inchPrice: 1,
             sewingCost: 1,
             consumablesCost: 1,
             ironingAndPackagingCost: 1,
             fixedOperatingCost: 1,
-            pieceProfitPercentage: -1,
-            globalProfitPercentage: 0,
-            quantity: 1));
+            pieceProfitPercentage: pieceProfitPercentage,
+            globalProfitPercentage: globalProfitPercentage,
+            quantity: quantity));
     }
 }
