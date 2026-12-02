@@ -1,10 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import 'package:tailoring_system/core/document_printing.dart';
 
 void main() {
-  test('invoice PDF creates as A5 with header modes and payment details', () async {
+  test('invoice PDF uses 148x250 mm with header modes and payment details', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
 
     final font = await DocumentPrintSupport.loadArabicFont();
@@ -57,7 +58,7 @@ void main() {
 
     final bytes = await document.save();
     expect(bytes, isNotEmpty);
-    expect(DocumentPrintSupport.a5Portrait.width, closeTo(419.53, 0.1));
-    expect(DocumentPrintSupport.a5Portrait.height, closeTo(595.28, 0.1));
+    expect(DocumentPrintSupport.a5Portrait.width, closeTo(148 * PdfPageFormat.mm, 0.1));
+    expect(DocumentPrintSupport.a5Portrait.height, closeTo(250 * PdfPageFormat.mm, 0.1));
   });
 }

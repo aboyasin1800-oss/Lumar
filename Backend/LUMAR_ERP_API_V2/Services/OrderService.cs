@@ -15,12 +15,17 @@ public sealed class OrderService(
 {
     public Task<IReadOnlyList<OrderListDto>> GetListAsync(CancellationToken cancellationToken) => repository.GetListAsync(cancellationToken);
     public Task<OrderDetailsDto?> GetByIdAsync(int orderId, CancellationToken cancellationToken) => repository.GetByIdAsync(orderId, cancellationToken);
+    public Task<OrderCreateStatusDto?> GetCreateStatusAsync(string requestReference, CancellationToken cancellationToken) => repository.GetCreateStatusAsync(requestReference, cancellationToken);
     public async Task<OrderDetailsDto?> CreateAsync(CreateOrderDto order, CancellationToken cancellationToken)
     {
         if (order.Items.Any(item => item.ProductTypeId <= 0))
-            throw new ArgumentException("معرف نوع المنتج الرسمي مطلوب لكل قطعة قبل حفظ الطلب.");
+            throw new OrderCreateRejectedException("معرف نوع المنتج الرسمي مطلوب لكل قطعة قبل حفظ الطلب.");
 
-        var created = await repository.CreateAsync(order, cancellationToken);
+        var result = await repository.CreateWithOutcomeAsync(order, cancellationToken);
+        if (result?.Disposition == OrderCreateDisposition.ExistingReplay)
+            return result.Order;
+
+        var created = result?.Order;
         if (created is not null)
         {
             if (vipLevelEvaluationService is not null)

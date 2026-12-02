@@ -1,8 +1,14 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tailoring_system/core/document_printing.dart';
 import 'package:tailoring_system/core/measurement_snapshot.dart';
+import 'package:tailoring_system/screens/printing_screen.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test('extractRealPieceMeasurements keeps only actual measurement fields', () {
     final snapshot = {
       'الطول': '26',
@@ -215,13 +221,71 @@ void main() {
     }
   });
 
-  test('measurement card keeps the approved 3x8 inch portrait sizing', () {
+    test('measurement card keeps the approved 3x6 inch portrait sizing', () {
     expect(DocumentPrintSupport.measurementCardPortrait.width,
         closeTo(3 * 72, 0.1));
     expect(DocumentPrintSupport.measurementCardPortrait.height,
-        closeTo(8 * 72, 0.1));
+      closeTo(6 * 72, 0.1));
     expect(DocumentPrintSupport.measurementCardPortrait.width,
         lessThan(DocumentPrintSupport.measurementCardPortrait.height));
+  });
+
+  test('full and no-request cards render equally in single and bulk PDFs',
+      () async {
+    const header = DocumentPrintHeader(
+      useImage: false,
+      imageValue: '',
+      name: 'معمل ياسين',
+      location: 'صنعاء - شارع المطار',
+      phone1: '010000000',
+      phone2: '020000000',
+    );
+    final noRequests = <String, dynamic>{
+      'orderNumber': 'ORD-4231',
+      'customerName': 'عميل بطاقة القياسات',
+      'pieceType': 'ثوب رسمي',
+      'trackingCode': 'TRK-4231',
+      'qrCode': 'https://example.test/TRK-4231',
+      'barcode': 'TRK-4231',
+      'orderDate': '2026-12-01',
+      'deliveryDate': '2026-12-06',
+      'fabricCode': 'FA0001',
+      'fabricType': 'قماش قطني',
+      'fabricColor': 'أبيض',
+      'catalogNumber': 'CAT-77',
+      'consumption': 29.5,
+      'consumptionUnit': 'بوصة',
+      'measurementSnapshot': {
+        'الطول': 54, 'الكتف': 17, 'اليد': 24, 'وسع الصدر': 21,
+        'وسع البطن': 22, 'فتحة اليد': 7, 'وسع المرفق': 9, 'عرض الكتف': 18,
+        'طول الجيب': 8, 'عرض الخاصرة': 19, 'محيط الرقبة': 15,
+        'محيط المعصم': 9.5, 'العرض الكلي': 44, 'fullCost': 2001.11,
+      },
+    };
+    final full = {
+      ...noRequests,
+      'request1': 'تطريز الجيب الأمامي مع إضافة زر احتياطي داخل الجيب.',
+      'request2': 'توسيع فتحة اليد وتثبيت البطانة بخياطة داخلية غير ظاهرة.',
+      'specialRequest': 'يرجى مطابقة اللون وتسليم القطعة داخل غلاف مرقم مع الطلب.',
+    };
+    Future<List<String>> pages(List<Map<String, dynamic>> cards, bool bulk) async {
+      final bytes = await renderMeasurementCardPdfForTest(cards,
+          header: header, bulk: bulk, copyNumber: 2);
+      final pdf = latin1.decode(bytes);
+      expect(RegExp(r'/MediaBox\s*\[\s*0\s+0\s+216\s+432\s*\]')
+          .allMatches(pdf), hasLength(cards.length));
+      return _pageStreams(pdf, bytes);
+    }
+
+    final fullPage = (await pages([full], false)).single;
+    final plainPage = (await pages([noRequests], false)).single;
+    expect(fullPage == plainPage, isFalse, reason: 'Requests must change the card.');
+    final bulkFullFirst = await pages([full, noRequests], true);
+    final bulkPlainFirst = await pages([noRequests, full], true);
+    expect(bulkFullFirst, hasLength(2));
+    expect(bulkPlainFirst, hasLength(2));
+    expect(bulkFullFirst.first == fullPage, isTrue, reason: 'Full card differs.');
+    expect(bulkPlainFirst.first == plainPage, isTrue, reason: 'No-request card differs.');
   });
 
   test('requests section remains active when request values exist', () {
@@ -263,6 +327,22 @@ void main() {
     expect(detail.deliveryDate, DateTime.utc(2026, 2, 15));
     expect(detail.measurements, {'الطول': '26', 'الكتف': '17'});
   });
+}
+
+List<String> _pageStreams(String pdf, List<int> bytes) {
+  return RegExp(r'/Contents\s+(\d+)\s+0\s+R').allMatches(pdf).map((reference) {
+    final stream = RegExp(
+      r'(?:^|\n)' '${reference[1]}' r'\s+0\s+obj\s*<<([^>]+)>>\s*stream\r?\n',
+    ).firstMatch(pdf)!;
+    final dictionary = stream[1]!;
+    final length = int.parse(RegExp(r'/Length\s+(\d+)').firstMatch(dictionary)![1]!);
+    final content = bytes.sublist(stream.end, stream.end + length);
+    final decoded = latin1.decode(
+      dictionary.contains('/FlateDecode') ? zlib.decode(content) : content);
+    final fonts = <String, String>{};
+    return decoded.replaceAllMapped(RegExp(r'/F\d+(?=\s+\d+(?:\.\d+)?\s+Tf)'),
+      (match) => fonts.putIfAbsent(match[0]!, () => '/FONT${fonts.length}'));
+  }).toList();
 }
 
 _OrderPieceDetailForTest _buildDetailFromJsonForTest(Map<String, dynamic> json) {

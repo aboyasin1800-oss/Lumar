@@ -129,15 +129,44 @@ public sealed class CustomerIdentityIntegrationTests
         Assert.Equal(first.CustomerId, reused.CustomerId);
         Assert.Equal(first.CustomerCode, reused.CustomerCode);
         Assert.Equal(identity, await ReadIdentityAsync(reused.CustomerId));
-        var byCode = await customers.CreateManagedCustomerAsync(username, new CreateManagedCustomerDto { CustomerCode = first.CustomerCode, CustomerName = first.CustomerName }, Token);
+        var byCode = await customers.CreateManagedCustomerAsync(username, new CreateManagedCustomerDto { CustomerCode = first.CustomerCode }, Token);
         Assert.Equal(first.CustomerId, byCode.CustomerId);
+        Assert.Equal(first.CustomerCode, byCode.CustomerCode);
+        Assert.Equal(first.CustomerName, byCode.CustomerName);
         Assert.Equal(identity, await ReadIdentityAsync(byCode.CustomerId));
+
+        var byCodeWithName = await customers.CreateManagedCustomerAsync(username,
+            new CreateManagedCustomerDto { CustomerCode = first.CustomerCode, CustomerName = Name("Different") }, Token);
+        Assert.Equal(first.CustomerId, byCodeWithName.CustomerId);
+        Assert.Equal(first.CustomerName, byCodeWithName.CustomerName);
+        Assert.Equal(first.CustomerName, (await customers.GetByIdAsync(first.CustomerId, Token))?.CustomerName);
+
+        var unknownCode = new CustomerIdentityGenerator().GenerateCustomerCode();
+        var missingName = await Assert.ThrowsAsync<ArgumentException>(() => customers.CreateManagedCustomerAsync(username,
+            new CreateManagedCustomerDto { CustomerCode = unknownCode }, Token));
+        Assert.Equal("اسم الفرد مطلوب لإنشاء عميل جديد.", missingName.Message);
         Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM dbo.MobileAccountCustomerAccess WHERE CustomerId=@id", first.CustomerId));
         Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM dbo.MobileAccountCustomerAccess ac JOIN dbo.MobileAccounts ma ON ma.MobileAccountId=ac.MobileAccountId WHERE ma.CustomerId=@id AND ac.AccessRole=N'Primary'", primaryId));
         Assert.Equal(2, (await customers.GetLinkedCustomersAsync(username, Token)).Count);
         Assert.Equal(primaryIdentity, await ReadIdentityAsync(primaryId));
         Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM dbo.ReferralAccounts WHERE CustomerId=@id", first.CustomerId));
         Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM dbo.ReferralTransactions WHERE ReferredCustomerId=@id", first.CustomerId));
+
+        var existing = await customers.CreateAsync(new CreateCustomerDto
+        {
+            CustomerName = Name("Existing"), PhoneNumber = Phone()
+        }, Token);
+        var existingIdentity = await AssertIdentityAsync(existing.CustomerId, existing.CustomerCode);
+        Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM dbo.MobileAccountCustomerAccess WHERE CustomerId=@id", existing.CustomerId));
+
+        var linkedByCode = await customers.CreateManagedCustomerAsync(username,
+            new CreateManagedCustomerDto { CustomerCode = existing.CustomerCode }, Token);
+        Assert.Equal(existing.CustomerId, linkedByCode.CustomerId);
+        Assert.Equal(existing.CustomerCode, linkedByCode.CustomerCode);
+        Assert.Equal(existing.CustomerName, linkedByCode.CustomerName);
+        Assert.Equal(existingIdentity, await ReadIdentityAsync(existing.CustomerId));
+        Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM dbo.MobileAccountCustomerAccess WHERE CustomerId=@id AND AccessRole=N'Managed' AND IsActive=1", existing.CustomerId));
+        Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM dbo.ReferralTransactions WHERE ReferredCustomerId=@id", existing.CustomerId));
     }
 
     [Fact]

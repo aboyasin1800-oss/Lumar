@@ -2,7 +2,7 @@
   "projectId": "LUMAR",
   "projectRoot": "D:\\YASIN\\Backend",
   "expectedBackendRoot": "D:\\YASIN\\Backend\\LUMAR_ERP_API_V2",
-  "expectedDatabase": "LUMAR_ERP_ES_VALIDATION_R2",
+  "expectedDatabase": "LUMAR_ERP_ES_VALIDATION_R3",
   "expectedGolden": "LUMAR_ERP_VIP_2",
   "verificationRoot": "D:\\YASIN\\Backend\\.verification",
   "pidStatePath": "D:\\YASIN\\Backend\\.verification\\backend_5093.pid",

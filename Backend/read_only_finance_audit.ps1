@@ -31,7 +31,7 @@ function Write-ReadOnlyQueryResult {
 function New-DefaultConnectionString {
     $builder = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
     $builder.DataSource = 'YASIN-YASIN\SQLEXPRESS'
-    $builder.InitialCatalog = 'LUMAR_ERP_ES_VALIDATION'
+    $builder.InitialCatalog = 'LUMAR_ERP_ES_VALIDATION_R3'
     $builder.IntegratedSecurity = $true
     $builder.MultipleActiveResultSets = $true
     $builder.TrustServerCertificate = $true
@@ -88,8 +88,8 @@ try {
     Write-Host "ServerName=$($script:SqlConnection.DataSource)"
     Write-Host "IntegratedSecurity=$($script:SqlConnection.ConnectionString.Contains('Integrated Security=True'))"
 
-    if ($dbName -ne 'LUMAR_ERP_ES_VALIDATION') {
-        Write-Host 'FAIL-CLOSED: DB_NAME() is not LUMAR_ERP_ES_VALIDATION. Exiting without running any additional checks.'
+    if ($dbName -ne 'LUMAR_ERP_ES_VALIDATION_R3') {
+        Write-Host 'FAIL-CLOSED: DB_NAME() is not LUMAR_ERP_ES_VALIDATION_R3. Exiting without running any additional checks.'
         exit 1
     }
 
@@ -385,7 +385,7 @@ WHERE pr.Status = N'Paid';
     Write-Host ""
     Write-Host '=== FINAL_READ_ONLY_SUMMARY ==='
     Write-Host 'This script is intentionally read-only. It never executes INSERT, UPDATE, DELETE, MERGE, TRUNCATE, DROP, ALTER, CREATE, migration steps, or any write operation.'
-    Write-Host 'The DB guard is active and the audit exits immediately when DB_NAME() is not LUMAR_ERP_ES_VALIDATION.'
+    Write-Host 'The DB guard is active and the audit exits immediately when DB_NAME() is not LUMAR_ERP_ES_VALIDATION_R3.'
 }
 finally {
     if ($null -ne $script:SqlConnection -and $script:SqlConnection.State -eq [System.Data.ConnectionState]::Open) {

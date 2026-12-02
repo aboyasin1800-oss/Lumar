@@ -161,9 +161,7 @@ void main() {
     expect(contract.text, 'Generated contract text for employee 9');
   });
 
-  testWidgets(
-      'piece wage mode shows piece rows and contract details are available',
-      (tester) async {
+  testWidgets('piece wage mode shows piece rows', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         home: EmployeeFormScreen(
@@ -186,34 +184,60 @@ void main() {
     expect(find.text('السعر العام'), findsWidgets);
     expect(find.text('إضافي'), findsWidgets);
     expect(find.text('إضافة سطر'), findsOneWidget);
-
-    expect(find.text('بيانات العقد'), findsOneWidget);
-    expect(find.text('رقم العقد'), findsOneWidget);
-    expect(find.text('حالة العقد'), findsOneWidget);
   });
 
   testWidgets(
       'employee details screen loads contract data from repository and shows print action',
       (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: EmployeeDetailsScreen(
-          employeeId: 8,
-          repository: _FakeEmployeeDetailsRepository(),
+    await http.runWithClient(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: EmployeeDetailsScreen(
+            employeeId: 8,
+            repository: _FakeEmployeeDetailsRepository(),
+          ),
         ),
-      ),
-    );
+      );
 
-    await tester.pumpAndSettle();
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('عقد العمل'));
-    await tester.pumpAndSettle();
+      await tester.tap(find.text('عقد العمل'));
+      await tester.pumpAndSettle();
 
-    expect(find.text('CNT-8-20260914'), findsOneWidget);
-    expect(find.text('Standard'), findsOneWidget);
-    expect(find.text('Active'), findsOneWidget);
-    expect(find.textContaining('عبد القادر امين'), findsWidgets);
-    expect(find.text('طباعة العقد'), findsOneWidget);
+      expect(find.text('بيانات العقد'), findsOneWidget);
+      expect(find.text('رقم العقد'), findsOneWidget);
+      expect(find.text('الحالة'), findsOneWidget);
+      expect(find.text('CNT-8-20260914'), findsOneWidget);
+      expect(find.text('Standard'), findsOneWidget);
+      expect(find.text('Active'), findsOneWidget);
+      expect(find.textContaining('عبد القادر امين'), findsWidgets);
+
+      final contractScroll = find.ancestor(
+        of: find.text('بيانات العقد'),
+        matching: find.byWidgetPredicate((widget) =>
+            widget is Scrollable && widget.axisDirection == AxisDirection.down),
+      );
+      await tester.scrollUntilVisible(
+        find.text('طباعة العقد'),
+        150,
+        scrollable: contractScroll,
+      );
+      expect(find.text('طباعة العقد'), findsOneWidget);
+    }, () => MockClient((request) async {
+      expect(request.method, 'GET');
+      switch (request.url.path) {
+        case '/employees/8/draws':
+        case '/payroll/employees/8/settlements':
+        case '/payroll/piece-wages':
+        case '/employees/8/ledger':
+          return http.Response('[]', 200,
+              headers: {'content-type': 'application/json; charset=utf-8'});
+        case '/employees/8/financial-summary':
+          return http.Response('', 404);
+        default:
+          throw StateError('Unexpected request: ${request.url.path}');
+      }
+    }));
   });
 
   test(
@@ -355,11 +379,12 @@ void main() {
               {
                 'payrollPeriodId': 10,
                 'periodCode': 'P-10',
-                'periodStatus': 'Generated',
+                'status': 'Generated',
                 'startDate': '2026-10-01T00:00:00.000',
                 'endDate': '2026-10-15T00:00:00.000',
                 'generatedAt': '2026-10-01T00:00:00.000',
                 'approvedAt': null,
+                'createdAt': '2026-10-01T00:00:00.000',
                 'notes': null
               },
             ]),
@@ -374,12 +399,14 @@ void main() {
                 'payrollPeriodId': 10,
                 'employeeId': 1,
                 'status': 'Generated',
-                'baseSalary': 1000,
-                'netSalary': 1000,
-                'grossSalary': 1000,
-                'totalAllowances': 0,
-                'totalDraws': 0,
-                'paidAt': null,
+                'basicSalaryAmount': 1000,
+                'pieceWageAmount': 0,
+                'attendanceAdjustmentAmount': 0,
+                'overtimeAmount': 0,
+                'grossAmount': 1000,
+                'deductionsAmount': 0,
+                'netAmount': 1000,
+                'notes': null,
                 'createdAt': '2026-10-01T00:00:00.000'
               },
             ]),
@@ -616,7 +643,7 @@ void main() {
           },
         }),
         200,
-        headers: {'Content-Type': 'application/json; charset=utf-8'},
+        headers: {'content-type': 'application/json; charset=utf-8'},
       );
     });
 

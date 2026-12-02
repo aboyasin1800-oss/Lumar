@@ -312,9 +312,7 @@ public sealed partial class InventoryRepository(ReadOnlySqlConnectionFactory con
         SELECT N'tools',
                COALESCE((SELECT InputValue FROM OfficialReceiptValues WHERE InventoryClassId = 2), 0) + (SELECT InputValue FROM OfficialToolInputs),
                COALESCE((SELECT CurrentValue FROM FoundationValues WHERE InventoryClassId = 2), 0) + (SELECT CurrentValue FROM OfficialToolCurrent);", reader => new InventoryWarehouseSummaryDto(reader.GetString(0), reader.GetDecimal(1), reader.GetDecimal(2)), null, ct);
-    public async Task<IReadOnlyList<FabricDto>> GetFabricsAsync(CancellationToken ct)
-    {
-        const string sql = @"
+    private const string LegacyFabricSelect = @"
             SELECT 'Fabrics' AS SourceTable,
                    FabricID,
                    FabricCode,
@@ -333,10 +331,9 @@ public sealed partial class InventoryRepository(ReadOnlySqlConnectionFactory con
                    CAST(NULL AS decimal(18,2)) AS PricePerInch,
                    CAST(NULL AS decimal(10,2)) AS UsedQuantity,
                    CAST(NULL AS decimal(10,2)) AS AvailableQuantity
-            FROM dbo.Fabrics
+                FROM dbo.Fabrics";
 
-            UNION ALL
-
+            private const string LegacyInventoryFabricSelect = @"
             SELECT 'Fabrics_Inventory' AS SourceTable,
                    NULL AS FabricID,
                    CAST(FabricCode AS nvarchar(50)) AS FabricCode,
@@ -355,10 +352,9 @@ public sealed partial class InventoryRepository(ReadOnlySqlConnectionFactory con
                    PricePerInch,
                    UsedQuantity,
                    AvailableQuantity
-            FROM dbo.Fabrics_Inventory
+                FROM dbo.Fabrics_Inventory";
 
-            UNION ALL
-
+            private const string FoundationFabricSelect = @"
             SELECT 'InventoryItems' AS SourceTable,
                    NULL AS FabricID,
                    ItemCode AS FabricCode,
@@ -383,11 +379,64 @@ public sealed partial class InventoryRepository(ReadOnlySqlConnectionFactory con
                 FROM dbo.InventoryItemFoundation f
                 WHERE f.InventoryItemId = i.InventoryItemID
                   AND f.InventoryClassId = 1
-            )
+            )";
+
+    private const string ListFabricsSql = $@"
+            {LegacyFabricSelect}
+            UNION ALL
+            {LegacyInventoryFabricSelect}
+            UNION ALL
+            {FoundationFabricSelect}
             ORDER BY FabricName";
 
-        return await QueryAsync(sql, reader => new FabricDto(reader.GetString(0), reader.NullableInt32("FabricID"), reader.NullableString("FabricCode"), reader.NullableString("FabricName"), reader.NullableDecimal("FabricPrice"), reader.NullableBoolean("IsActive"), reader.NullableInt32("InventoryFabricCode"), reader.NullableString("InventoryFabricName"), reader.NullableString("Unit"), reader.NullableString("Color"), reader.NullableString("CatalogNumber"), reader.NullableDecimal("QuantityYard"), reader.NullableDecimal("QuantityInch"), reader.NullableDecimal("TotalRollCost"), reader.NullableDecimal("PricePerYard"), reader.NullableDecimal("PricePerInch"), reader.NullableDecimal("UsedQuantity"), reader.NullableDecimal("AvailableQuantity")), null, ct);
+    private const string FindFabricByCodeSql = $@"
+            WITH Candidates AS (
+                {LegacyFabricSelect} WHERE FabricCode = @fabricCode
+                UNION ALL
+                {LegacyInventoryFabricSelect} WHERE FabricCode = @legacyCode
+                UNION ALL
+                {FoundationFabricSelect} AND i.ItemCode = @fabricCode
+            ), SourceCounts AS (
+                SELECT *, COUNT(*) OVER (PARTITION BY SourceTable) AS SourceMatchCount
+                FROM Candidates
+            )
+            SELECT TOP (1) *, MAX(SourceMatchCount) OVER () AS MaxSourceMatchCount
+            FROM SourceCounts
+            ORDER BY CASE SourceTable WHEN 'InventoryItems' THEN 0 WHEN 'Fabrics_Inventory' THEN 1 ELSE 2 END";
+
+    public Task<IReadOnlyList<FabricDto>> GetFabricsAsync(CancellationToken ct) =>
+        QueryAsync(ListFabricsSql, MapFabric, null, ct);
+
+    public async Task<(FabricDto? Fabric, bool IsAmbiguous)> GetFabricByCodeAsync(string fabricCode, CancellationToken ct)
+    {
+        var code = fabricCode.Trim();
+        if (code.Length is 0 or > 50)
+            return default;
+
+        var isLegacyCode = int.TryParse(code, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var legacyCode)
+            && code == legacyCode.ToString(CultureInfo.InvariantCulture);
+
+        await using var connection = connections.Create();
+        await connection.OpenAsync(ct);
+        await using var command = new SqlCommand(FindFabricByCodeSql, connection);
+        command.Parameters.Add("@fabricCode", SqlDbType.NVarChar, 50).Value = code;
+        command.Parameters.Add("@legacyCode", SqlDbType.Int).Value = isLegacyCode ? (object)legacyCode : DBNull.Value;
+        await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleRow, ct);
+        if (!await reader.ReadAsync(ct))
+            return default;
+
+        return reader.GetInt32(reader.GetOrdinal("MaxSourceMatchCount")) > 1
+            ? (null, true)
+            : (MapFabric(reader), false);
     }
+
+    private static FabricDto MapFabric(SqlDataReader reader) => new(
+        reader.GetString(0), reader.NullableInt32("FabricID"), reader.NullableString("FabricCode"),
+        reader.NullableString("FabricName"), reader.NullableDecimal("FabricPrice"), reader.NullableBoolean("IsActive"),
+        reader.NullableInt32("InventoryFabricCode"), reader.NullableString("InventoryFabricName"), reader.NullableString("Unit"),
+        reader.NullableString("Color"), reader.NullableString("CatalogNumber"), reader.NullableDecimal("QuantityYard"),
+        reader.NullableDecimal("QuantityInch"), reader.NullableDecimal("TotalRollCost"), reader.NullableDecimal("PricePerYard"),
+        reader.NullableDecimal("PricePerInch"), reader.NullableDecimal("UsedQuantity"), reader.NullableDecimal("AvailableQuantity"));
 
     public async Task<IReadOnlyList<FabricRollLabelDto>> GetFabricRollLabelsAsync(int? goodsReceiptItemId, string? catalogNumber, string? fabricCode, CancellationToken ct)
     {

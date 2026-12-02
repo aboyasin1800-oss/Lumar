@@ -2336,6 +2336,29 @@ class _PrintService {
   }
 }
 
+@visibleForTesting
+Future<Uint8List> renderMeasurementCardPdfForTest(
+  List<Map<String, dynamic>> cards, {
+  required DocumentPrintHeader header,
+  required bool bulk,
+  int copyNumber = 1,
+}) {
+  final pieces = cards.map(_OrderPieceDetail.fromJson).toList();
+  final settings = _MeasurementHeaderSettings(
+    useImage: header.useImage,
+    imageValue: header.imageValue,
+    name: header.name,
+    location: header.location,
+    phone1: header.phone1,
+    phone2: header.phone2,
+  );
+  return bulk
+      ? _MeasurementCardPdfGenerator.generateMany(
+          pieces, List.filled(pieces.length, copyNumber), settings)
+      : _MeasurementCardPdfGenerator.generate(pieces.single, settings,
+          copyNumber: copyNumber);
+}
+
 class _MeasurementCardPdfGenerator {
   static String _copyLabel(int copyNumber) {
     switch (copyNumber) {
@@ -2372,117 +2395,8 @@ class _MeasurementCardPdfGenerator {
     );
 
     for (var index = 0; index < pieces.length; index++) {
-      final piece = pieces[index];
-      final copyNumber = copyNumbers[index];
-      final typeLabel = piece.pieceType.trim().isNotEmpty
-          ? piece.pieceType
-          : 'غير محدد';
-      final barcodeValue = piece.barcode.trim().isNotEmpty
-          ? piece.barcode
-          : piece.trackingCode;
-      final measurementRows = DocumentPrintSupport.buildMeasurementGridRows(
-        piece.measurements,
-      ).map((rowEntries) {
-        return pw.Table(
-          border: pw.TableBorder.all(width: layout.measurementTableBorderWidth),
-          children: [
-            pw.TableRow(
-              children: rowEntries.map((entry) => pw.Container(
-                padding: pw.EdgeInsets.symmetric(
-                  horizontal: layout.measurementCellPaddingX,
-                  vertical: layout.measurementCellPaddingY,
-                ),
-                child: pw.Column(
-                  crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-                  children: [
-                    pw.Text(entry.key,
-                        textAlign: pw.TextAlign.center,
-                        textDirection: pw.TextDirection.rtl,
-                        style: pw.TextStyle(font: arabicFont, fontSize: layout.measurementLabelSize, fontWeight: pw.FontWeight.bold)),
-                    pw.SizedBox(height: layout.measurementCellPaddingY),
-                    pw.Text(entry.value?.toString().trim().isNotEmpty == true
-                            ? entry.value.toString()
-                            : '-',
-                        textAlign: pw.TextAlign.center,
-                        textDirection: pw.TextDirection.rtl,
-                        style: pw.TextStyle(font: arabicFont, fontSize: layout.measurementValueSize, fontWeight: pw.FontWeight.bold)),
-                  ],
-                ),
-              )).toList(),
-            ),
-          ],
-        );
-      }).toList();
-
-      pdf.addPage(pw.Page(
-        pageFormat: DocumentPrintSupport.measurementCardPortrait,
-        build: (pw.Context context) {
-          return pw.Column(
-            crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-            children: [
-              headerWidget,
-              pw.SizedBox(height: 6),
-              pw.Divider(thickness: 1),
-              if (copyNumber > 1)
-                pw.Text(_copyLabel(copyNumber),
-                    textAlign: pw.TextAlign.right,
-                    textDirection: pw.TextDirection.rtl,
-                    style: pw.TextStyle(font: arabicFont, fontSize: 12, fontWeight: pw.FontWeight.bold, color: PdfColors.red)),
-              pw.Container(
-                decoration: pw.BoxDecoration(border: pw.Border.all(width: layout.outerBorderWidth)),
-                padding: pw.EdgeInsets.all(layout.sectionPadding),
-                child: pw.Row(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
-                  children: [
-                    pw.Container(
-                      width: 60,
-                      child: pw.BarcodeWidget(barcode: pw.Barcode.qrCode(), data: piece.qrCode, width: 60, height: 60, drawText: false),
-                    ),
-                    pw.SizedBox(width: 8),
-                    pw.Expanded(child: pw.Column(
-                      crossAxisAlignment: pw.CrossAxisAlignment.end,
-                      children: [
-                        pw.Text('/  ${piece.customerName}', textAlign: pw.TextAlign.right, textDirection: pw.TextDirection.rtl, style: pw.TextStyle(font: arabicFont, fontSize: 12)),
-                        pw.Text('النوع: $typeLabel', textAlign: pw.TextAlign.right, textDirection: pw.TextDirection.rtl, style: pw.TextStyle(font: arabicFont, fontSize: 11)),
-                        pw.Text('الطلب: ${piece.orderNumber}', textAlign: pw.TextAlign.right, textDirection: pw.TextDirection.rtl, style: pw.TextStyle(font: arabicFont, fontSize: 11)),
-                        pw.Text('تاريخ الطلب: ${piece.orderDateText}', textAlign: pw.TextAlign.right, textDirection: pw.TextDirection.rtl, style: pw.TextStyle(font: arabicFont, fontSize: 11)),
-                        pw.Text('الاستلام: ${piece.deliveryDateText}', textAlign: pw.TextAlign.right, textDirection: pw.TextDirection.rtl, style: pw.TextStyle(font: arabicFont, fontSize: 11)),
-                        pw.Text('التتبع: ${piece.trackingCode}', textAlign: pw.TextAlign.right, textDirection: pw.TextDirection.rtl, style: pw.TextStyle(font: arabicFont, fontSize: 11)),
-                      ],
-                    )),
-                  ],
-                ),
-              ),
-              pw.SizedBox(height: 4),
-              pw.Container(
-                decoration: pw.BoxDecoration(border: pw.Border.all(width: 0.8)),
-                padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                child: pw.BarcodeWidget(barcode: pw.Barcode.code128(), data: barcodeValue, width: 140, height: 30, drawText: false),
-              ),
-              if (piece.fabricCode.isNotEmpty || piece.fabricType.isNotEmpty || piece.fabricColor.isNotEmpty || piece.catalogNumber.isNotEmpty)
-                pw.Container(
-                  margin: pw.EdgeInsets.only(top: layout.dividerHeight),
-                  decoration: pw.BoxDecoration(border: pw.Border.all(width: layout.innerBorderWidth)),
-                  padding: pw.EdgeInsets.all(layout.sectionPadding),
-                  child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-                    pw.Text('بيانات القماش', textAlign: pw.TextAlign.right, textDirection: pw.TextDirection.rtl, style: pw.TextStyle(font: arabicFont, fontSize: layout.sectionTitleSize, fontWeight: pw.FontWeight.bold)),
-                    pw.Text('الكود: ${piece.fabricCode.isNotEmpty ? piece.fabricCode : 'غير محدد'}', textAlign: pw.TextAlign.right, textDirection: pw.TextDirection.rtl, style: pw.TextStyle(font: arabicFont, fontSize: layout.metaTextSize)),
-                    pw.Text('النوع: ${piece.fabricType.isNotEmpty ? piece.fabricType : 'غير محدد'}', textAlign: pw.TextAlign.right, textDirection: pw.TextDirection.rtl, style: pw.TextStyle(font: arabicFont, fontSize: layout.metaTextSize)),
-                    pw.Text('اللون: ${piece.fabricColor.isNotEmpty ? piece.fabricColor : 'غير محدد'}', textAlign: pw.TextAlign.right, textDirection: pw.TextDirection.rtl, style: pw.TextStyle(font: arabicFont, fontSize: layout.metaTextSize)),
-                  ]),
-                ),
-              if (measurementRows.isNotEmpty)
-                pw.Container(
-                  margin: pw.EdgeInsets.only(top: layout.dividerHeight),
-                  decoration: pw.BoxDecoration(border: pw.Border.all(width: layout.innerBorderWidth)),
-                  padding: pw.EdgeInsets.all(layout.sectionPadding),
-                  child: pw.Column(children: measurementRows),
-                ),
-            ],
-          );
-        },
-      ),
-    );
+      pdf.addPage(
+          _buildPage(pieces[index], copyNumbers[index], headerWidget, arabicFont));
     }
 
     return pdf.save();
@@ -2490,22 +2404,12 @@ class _MeasurementCardPdfGenerator {
 
   static Future<Uint8List> generate(
       _OrderPieceDetail piece, _MeasurementHeaderSettings header,
-      {int copyNumber = 1}) async {
-    final pdf = pw.Document();
+      {int copyNumber = 1}) =>
+      generateMany([piece], [copyNumber], header);
+
+  static pw.Page _buildPage(_OrderPieceDetail piece, int copyNumber,
+      pw.Widget headerWidget, pw.Font arabicFont) {
     final layout = DocumentPrintSupport.layout;
-    final arabicFont = await DocumentPrintSupport.loadArabicFont();
-    final headerWidget = await DocumentPrintSupport.buildHeader(
-      DocumentPrintHeader(
-        useImage: header.useImage,
-        imageValue: header.imageValue,
-        name: header.name,
-        location: header.location,
-        phone1: header.phone1,
-        phone2: header.phone2,
-      ),
-      arabicFont,
-      imageHeight: layout.headerImageHeight,
-    );
     final qrValue = piece.qrCode.trim().isNotEmpty ? piece.qrCode : 'LUMAR';
     final barcodeValue =
         piece.barcode.trim().isNotEmpty ? piece.barcode : piece.trackingCode;
@@ -2689,9 +2593,9 @@ class _MeasurementCardPdfGenerator {
       );
     }
 
-    pdf.addPage(
-      pw.Page(
-        pageFormat: DocumentPrintSupport.measurementCardPortrait,
+    final pageFormat = DocumentPrintSupport.measurementCardPortrait;
+    return pw.Page(
+      pageFormat: pageFormat,
         build: (pw.Context context) {
           final rows = <pw.Widget>[];
 
@@ -2700,7 +2604,7 @@ class _MeasurementCardPdfGenerator {
             child: headerWidget,
           ));
 
-          rows.add(pw.Divider(thickness: 1));
+          rows.add(pw.Divider(height: 6, thickness: 1));
           if (copyNumber > 1) {
             rows.add(
               pw.Align(
@@ -2718,8 +2622,6 @@ class _MeasurementCardPdfGenerator {
               ),
             );
           }
-          rows.add(pw.SizedBox(height: 0));
-
           rows.add(
             pw.Container(
               decoration: pw.BoxDecoration(
@@ -2861,7 +2763,7 @@ class _MeasurementCardPdfGenerator {
             );
           }
 
-          if (piece.measurements.isNotEmpty) {
+          if (measurementRows.isNotEmpty) {
             rows.add(
               pw.Divider(
                 height: layout.dividerHeight,
@@ -2885,15 +2787,20 @@ class _MeasurementCardPdfGenerator {
             );
           }
 
-          return pw.Column(
-            crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-            children: rows,
+          return pw.FittedBox(
+            fit: pw.BoxFit.scaleDown,
+            alignment: pw.Alignment.topCenter,
+            child: pw.SizedBox(
+              width: pageFormat.availableWidth,
+              child: pw.Column(
+                mainAxisSize: pw.MainAxisSize.min,
+                crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+                children: rows,
+              ),
+            ),
           );
         },
-      ),
     );
-
-    return pdf.save();
   }
 }
 

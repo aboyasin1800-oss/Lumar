@@ -55,7 +55,7 @@ Android Application Must Be Rebuilt From Scratch.
 
 - **LUMAR_ERP** (التاريخية): لا تُستخدم لإثبات وجود التطبيق الحالي. تُستخدم فقط لاكتشاف الوظائف والشاشات ومصادر البيانات والعقود التشغيلية السابقة.
 
-- **LUMAR_ERP_ES_VALIDATION** (الحالية): قاعدة التطوير الرسمية. لكن وجود الجداول أو البيانات داخلها لا يعني تلقائياً وجود تطبيق Android أو Flutter أو Mobile APIs جاهزة.
+- **LUMAR_ERP_ES_VALIDATION_R3** (الحالية): قاعدة التطوير والتحقق الرسمية وفق [سياسة قواعد البيانات](LUMAR_ERP_OFFICIAL_DATABASE_POLICY.md). لكن وجود الجداول أو البيانات داخلها لا يعني تلقائياً وجود تطبيق Android أو Flutter أو Mobile APIs جاهزة.
 
 **و) التمييز الحاسم:**
 
@@ -77,7 +77,7 @@ Android Application Must Be Rebuilt From Scratch.
 **ح) الاستنتاج الرسمي للمشروع في هذه المرحلة:**
 
 > تم استعادة المعرفة التشغيلية للتطبيق بدرجة كبيرة.
-> أما التطبيق نفسه فيجب إعادة بنائه من الصفر فوق البيئة الحالية للمشروع وقاعدة LUMAR_ERP_ES_VALIDATION.
+> أما التطبيق نفسه فيجب إعادة بنائه من الصفر فوق البيئة الحالية للمشروع وقاعدة LUMAR_ERP_ES_VALIDATION_R3.
 
 ### 1.2 خلاصة واقع المشروع
 
@@ -107,7 +107,7 @@ Android Application Must Be Rebuilt From Scratch.
 │  ✗ لا يوجد Navigation أو State Management                │
 │  ✓ المعرفة كافية لإعادة البناء                           │
 │                                                             │
-│  المصدر الرسمي للتنفيذ: LUMAR_ERP_ES_VALIDATION           │
+│  المصدر الرسمي للتنفيذ: LUMAR_ERP_ES_VALIDATION_R3        │
 └─────────────────────────────────────────────────────────────┘
 ```
 

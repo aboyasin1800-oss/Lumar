@@ -6,6 +6,7 @@ public interface IOrderService
 {
     Task<IReadOnlyList<OrderListDto>> GetListAsync(CancellationToken cancellationToken);
     Task<OrderDetailsDto?> GetByIdAsync(int orderId, CancellationToken cancellationToken);
+    Task<OrderCreateStatusDto?> GetCreateStatusAsync(string requestReference, CancellationToken cancellationToken);
     Task<OrderDetailsDto?> CreateAsync(CreateOrderDto order, CancellationToken cancellationToken);
     Task<IReadOnlyList<OrderItemDto>> GetItemsAsync(int orderId, CancellationToken cancellationToken);
     Task<IReadOnlyList<OrderPieceDto>> GetPiecesAsync(int orderId, CancellationToken cancellationToken);

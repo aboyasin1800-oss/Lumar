@@ -17,6 +17,12 @@ public sealed class MeasurementCostQuoteStaleException()
     public const string ErrorCode = "MeasurementCostQuoteStale";
 }
 
+public sealed class OrderCreateReferenceConflictException()
+    : Exception("يتعارض مرجع حفظ الطلب مع عملية أخرى.");
+
+public sealed class OrderCreateRejectedException(string message, Exception? inner = null)
+    : ArgumentException(message, inner);
+
 public sealed partial class OrderRepository(ReadOnlySqlConnectionFactory connections, OperationalSqlConnectionFactory operationalConnections, IConsumptionRulesRepository? consumptionRules = null, IPricingEngineService? pricingEngine = null, IPiecePointSettingsRepository? pointSettings = null, ILoyaltyManagementSettingsRepository? loyaltySettings = null) : IOrderRepository, ITailoringOrderEditRepository
 {
     public async Task<IReadOnlyList<OrderListDto>> GetListAsync(CancellationToken cancellationToken)
@@ -41,12 +47,33 @@ public sealed partial class OrderRepository(ReadOnlySqlConnectionFactory connect
         return order with { OrderProgressPercent = progress };
     }
 
+    public async Task<OrderCreateStatusDto?> GetCreateStatusAsync(string requestReference, CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT o.OrderID, o.OrderNumber, o.CustomerID, c.CustomerCode, o.SaleCategory, o.SaleReference
+            FROM dbo.Orders o LEFT JOIN dbo.Customers c ON c.CustomerID = o.CustomerID
+            WHERE o.SaleReference = @reference;
+            """;
+        await using var connection = connections.Create();
+        await connection.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.Add("@reference", System.Data.SqlDbType.NVarChar, 100).Value = requestReference;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? new OrderCreateStatusDto(reader.GetInt32(0), reader.GetString(1), reader.GetInt32(2),
+                reader.NullableString("CustomerCode"), reader.GetString(4), reader.GetString(5))
+            : null;
+    }
+
     public async Task<OrderDetailsDto?> CreateAsync(CreateOrderDto order, CancellationToken cancellationToken)
+        => (await CreateWithOutcomeAsync(order, cancellationToken))?.Order;
+
+    public async Task<OrderCreateResult?> CreateWithOutcomeAsync(CreateOrderDto order, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(order.RequestReference))
-            throw new ArgumentException("معرف طلب الحفظ مطلوب لمنع تكرار الطلب وصرف القماش.");
+            throw new OrderCreateRejectedException("معرف طلب الحفظ مطلوب لمنع تكرار الطلب وصرف القماش.");
         if (order.Items.Count == 0)
-            throw new ArgumentException("يجب إضافة قطعة واحدة على الأقل إلى الطلب.");
+            throw new OrderCreateRejectedException("يجب إضافة قطعة واحدة على الأقل إلى الطلب.");
 
         await using var connection = operationalConnections.Create();
         await connection.OpenAsync(cancellationToken);
@@ -67,7 +94,12 @@ public sealed partial class OrderRepository(ReadOnlySqlConnectionFactory connect
                 if (existingOrderId is int existingId)
                 {
                     await transaction.RollbackAsync(CancellationToken.None);
-                    return await GetByIdAsync(existingId, cancellationToken);
+                    var existing = await GetByIdAsync(existingId, cancellationToken)
+                        ?? throw new InvalidOperationException("The existing order could not be read.");
+                    if (existing.CustomerId != order.CustomerId ||
+                        !string.Equals(existing.SaleCategory, order.SaleCategory.Trim(), StringComparison.OrdinalIgnoreCase))
+                        throw new OrderCreateReferenceConflictException();
+                    return new OrderCreateResult(existing, OrderCreateDisposition.ExistingReplay);
                 }
             }
             var fabricLines = await ResolveOrderFabricLinesAsync(order.Items, cancellationToken);
@@ -199,23 +231,29 @@ public sealed partial class OrderRepository(ReadOnlySqlConnectionFactory connect
             await transaction.CommitAsync(cancellationToken);
             committed = true;
         }
-        catch
+        catch (Exception exception)
         {
+            var rolledBack = false;
             if (ShouldRollbackAfterFailure(committed, transaction.Connection is not null && transaction.Connection.State == System.Data.ConnectionState.Open))
             {
                 try
                 {
                     await transaction.RollbackAsync(CancellationToken.None);
+                    rolledBack = true;
                 }
                 catch
                 {
                     // Ignore rollback failures after the original exception is already active.
                 }
             }
+            if (rolledBack && exception is ArgumentException and not MeasurementCostQuoteStaleException)
+                throw new OrderCreateRejectedException(exception.Message, exception);
             throw;
         }
 
-        return orderId > 0 ? await GetByIdAsync(orderId, cancellationToken) : null;
+        var created = await GetByIdAsync(orderId, cancellationToken)
+            ?? throw new InvalidOperationException("The created order could not be read.");
+        return new OrderCreateResult(created, OrderCreateDisposition.CreatedNow);
     }
 
     public Task<IReadOnlyList<OrderItemDto>> GetItemsAsync(int orderId, CancellationToken cancellationToken) => QueryAsync(

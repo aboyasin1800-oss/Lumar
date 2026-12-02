@@ -1634,7 +1634,7 @@ public sealed partial class FabricConsumablesFoundationIntegrationTests(ITestOut
         try
         {
             var receipt = await ReceiveOrderFabricAsync(connectionString, seed);
-            var request = await CreateFabricOrderRequestAsync(connectionString, seed, reference, inchesPerPiece, quantity);
+            var request = await CreateFabricOrderRequestAsync(connectionString, seed with { FabricItemCode = receipt.ItemCode }, reference, inchesPerPiece, quantity);
             var options = Options.Create(new DatabaseOptions { ConnectionString = connectionString });
             var repository = CreateOrderRepository(connectionString);
             var created = await repository.CreateAsync(request, CancellationToken.None);
@@ -1667,7 +1667,7 @@ public sealed partial class FabricConsumablesFoundationIntegrationTests(ITestOut
             Assert.Equal(0, await CountAsync(connectionString, "SELECT COUNT(*) FROM dbo.TailoringCostPostings WHERE OrderId=@id", created.OrderId));
             output.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
             {
-                FabricCode = seed.FabricItemCode,
+                FabricCode = receipt.ItemCode,
                 receipt.InventoryItemId,
                 created.OrderId,
                 RequiredInches = inchesPerPiece * quantity,
@@ -1978,8 +1978,8 @@ public sealed partial class FabricConsumablesFoundationIntegrationTests(ITestOut
         var seed = await SeedAsync(connectionString);
         try
         {
-            await ReceiveOrderFabricAsync(connectionString, seed);
-            var request = await CreateFabricOrderRequestAsync(connectionString, seed, reference, 36m, 1);
+            var receipt = await ReceiveOrderFabricAsync(connectionString, seed);
+            var request = await CreateFabricOrderRequestAsync(connectionString, seed with { FabricItemCode = receipt.ItemCode }, reference, 36m, 1);
             var repository = CreateOrderRepository(connectionString);
             await action(repository, request);
         }

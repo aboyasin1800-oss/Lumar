@@ -3237,7 +3237,8 @@ public sealed class MessageWriteServiceTests
     {
         public Task<IReadOnlyList<OrderListDto>> GetListAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<OrderListDto>>(Array.Empty<OrderListDto>());
         public Task<OrderDetailsDto?> GetByIdAsync(int orderId, CancellationToken cancellationToken) => Task.FromResult(currentOrder ?? cancelledOrder);
-        public Task<OrderDetailsDto?> CreateAsync(CreateOrderDto order, CancellationToken cancellationToken)
+        public Task<OrderCreateStatusDto?> GetCreateStatusAsync(string requestReference, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<OrderCreateResult?> CreateWithOutcomeAsync(CreateOrderDto order, CancellationToken cancellationToken)
         {
             var created = new OrderDetailsDto(
                 301,
@@ -3266,7 +3267,7 @@ public sealed class MessageWriteServiceTests
                 null,
                 null);
 
-            return Task.FromResult<OrderDetailsDto?>(created);
+            return Task.FromResult<OrderCreateResult?>(new(created, OrderCreateDisposition.CreatedNow));
         }
         public Task<IReadOnlyList<OrderItemDto>> GetItemsAsync(int orderId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<OrderItemDto>>(Array.Empty<OrderItemDto>());
         public Task<IReadOnlyList<OrderPieceDto>> GetPiecesAsync(int orderId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<OrderPieceDto>>(Array.Empty<OrderPieceDto>());

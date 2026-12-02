@@ -61,6 +61,29 @@ public sealed class OrdersController(IOrderService service, IAuthenticatedUserCo
         return Ok(await service.GetDailyWorkloadStatusAsync(cancellationToken));
     }
 
+    [HttpGet("create-status")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType<OrderCreateStatusDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<OrderCreateStatusDto>> GetCreateStatus([FromQuery] string? requestReference, CancellationToken cancellationToken)
+    {
+        var user = await GetCurrentUserAsync(cancellationToken);
+        if (user is null)
+            return Unauthorized();
+
+        var reference = requestReference?.Trim();
+        if (string.IsNullOrEmpty(reference) || reference.Length > 100)
+            return BadRequest(new { message = "مرجع حفظ الطلب غير صالح." });
+
+        var status = await service.GetCreateStatusAsync(reference, cancellationToken);
+        if (status is null || !CustomerOrderOwnershipGuard.IsAllowed(user, status.CustomerId))
+            return NotFound();
+
+        return Ok(status);
+    }
+
     [HttpGet("{id:int}")]
     [ProducesResponseType<OrderDetailsDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -153,7 +176,9 @@ public sealed class OrdersController(IOrderService service, IAuthenticatedUserCo
     [HttpPost]
     [ProducesResponseType<OrderDetailsDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<OrderDetailsDto>> CreateOrder(CreateOrderDto order, CancellationToken cancellationToken)
     {
         try
@@ -163,15 +188,25 @@ public sealed class OrdersController(IOrderService service, IAuthenticatedUserCo
                 return Unauthorized();
 
             var safeOrder = order;
+            if (!CustomerOrderOwnershipGuard.IsAllowed(user, safeOrder.CustomerId))
+                return StatusCode(StatusCodes.Status403Forbidden, new { code = "OrderCreateRejected", message = "ليس لديك صلاحية إنشاء طلب لهذا العميل." });
 
-            if (safeOrder.DiscountAmount > safeOrder.TotalAmount) return BadRequest("Discount cannot exceed total amount.");
-            if (safeOrder.AdvancePayment > safeOrder.TotalAmount - safeOrder.DiscountAmount) return BadRequest("Advance payment cannot exceed the amount due.");
+            if (safeOrder.DiscountAmount > safeOrder.TotalAmount) return BadRequest(new { code = "OrderCreateRejected", message = "Discount cannot exceed total amount." });
+            if (safeOrder.AdvancePayment > safeOrder.TotalAmount - safeOrder.DiscountAmount) return BadRequest(new { code = "OrderCreateRejected", message = "Advance payment cannot exceed the amount due." });
             var created = await service.CreateAsync(safeOrder, cancellationToken);
-            return created is null ? NotFound("Customer does not exist.") : CreatedAtAction(nameof(GetOrder), new { id = created.OrderId }, created);
+            return created is null ? NotFound(new { code = "OrderCreateRejected", message = "Customer does not exist." }) : CreatedAtAction(nameof(GetOrder), new { id = created.OrderId }, created);
+        }
+        catch (OrderCreateReferenceConflictException exception)
+        {
+            return Conflict(new { message = exception.Message });
         }
         catch (LUMAR_ERP_API_V2.Repositories.MeasurementCostQuoteStaleException exception)
         {
             return BadRequest(new { code = LUMAR_ERP_API_V2.Repositories.MeasurementCostQuoteStaleException.ErrorCode, message = exception.Message });
+        }
+        catch (OrderCreateRejectedException exception)
+        {
+            return BadRequest(new { code = "OrderCreateRejected", message = exception.Message });
         }
         catch (ArgumentException exception)
         {

@@ -1,3 +1,4 @@
+using System.Reflection;
 using LUMAR_ERP_API_V2.Authorization;
 using LUMAR_ERP_API_V2.Controllers;
 using LUMAR_ERP_API_V2.DTOs.Auth;
@@ -98,11 +99,65 @@ public sealed class DailyOrderWorkloadContractTests
         Assert.Contains("صلاحية", httpConflict.Value.ToString() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
     }
 
-    private sealed class StubOrderService : IOrderService
+    [Fact]
+    public async Task Create_status_normalizes_reference_and_hides_other_customers_orders()
     {
+        var status = new OrderCreateStatusDto(42, "ORD-42", 101, "C100", "TailoringOrder", "ORD-UI-test");
+        var service = new StubOrderService(status);
+        var owner = new CurrentUserDto(8, "owner", "Owner", "Customer", true, DateTime.UtcNow, "Customer", 101, null, null);
+        var unauthorized = new OrdersController(service, new FakeUserContext(null));
+        Assert.IsType<UnauthorizedResult>((await unauthorized.GetCreateStatus(status.RequestReference, default)).Result);
+        Assert.Null(service.LastStatusReference);
+
+        var controller = new OrdersController(service, new FakeUserContext(owner));
+        Assert.IsType<BadRequestObjectResult>((await controller.GetCreateStatus("   ", default)).Result);
+        Assert.Null(service.LastStatusReference);
+        var found = await controller.GetCreateStatus("  ORD-UI-test  ", default);
+        Assert.Equal(status, Assert.IsType<OrderCreateStatusDto>(Assert.IsType<OkObjectResult>(found.Result).Value));
+        Assert.Equal(status.RequestReference, service.LastStatusReference);
+
+        var other = new OrdersController(service, new FakeUserContext(owner with { CustomerId = 102 }));
+        Assert.IsType<NotFoundResult>((await other.GetCreateStatus(status.RequestReference, default)).Result);
+        Assert.IsType<NotFoundResult>((await controller.GetCreateStatus("missing", default)).Result);
+    }
+
+    [Fact]
+    public async Task Create_replay_and_status_do_not_run_creation_effects()
+    {
+        var order = new OrderDetailsDto(42, "ORD-42", 101, null, null, DateTime.UtcNow, null, 100m, 0m, 0m, 100m, "Normal", "New", null, DateTime.UtcNow, null, null, null, null, "TailoringOrder", false, null, false, null);
+        var vip = DispatchProxy.Create<IVipLevelEvaluationService, NoCreationEffects>();
+        var loyalty = DispatchProxy.Create<IOrderLoyaltyIntegrationService, NoCreationEffects>();
+        var messages = DispatchProxy.Create<IMessageWriteService, NoCreationEffects>();
+        var service = new OrderService(new StubOrderRepository(order, OrderCreateDisposition.ExistingReplay), vip, loyalty, messages);
+
+        var status = await service.GetCreateStatusAsync("ORD-UI-test", default);
+        Assert.Equal(order.OrderId, status?.OrderId);
+        var replay = await service.CreateAsync(new CreateOrderDto { CustomerId = order.CustomerId, RequestReference = "ORD-UI-test", Items = [new CreateOrderItemDto { ProductTypeId = 1 }] }, default);
+        Assert.Same(order, replay);
+        Assert.All(new object[] { vip, loyalty, messages }, effect => Assert.Equal(0, ((NoCreationEffects)effect).Calls));
+    }
+
+    public class NoCreationEffects : DispatchProxy
+    {
+        public int Calls { get; private set; }
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            Calls++;
+            throw new InvalidOperationException($"Unexpected creation effect: {targetMethod?.Name}");
+        }
+    }
+
+    private sealed class StubOrderService(OrderCreateStatusDto? status = null) : IOrderService
+    {
+        public string? LastStatusReference { get; private set; }
         public Task<IReadOnlyList<OrderListDto>> GetListAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<OrderListDto>>([]);
         public Task<OrderDetailsDto?> GetByIdAsync(int orderId, CancellationToken cancellationToken) => Task.FromResult<OrderDetailsDto?>(null);
-        public Task<OrderDetailsDto?> CreateAsync(CreateOrderDto order, CancellationToken cancellationToken) => Task.FromResult<OrderDetailsDto?>(null);
+        public Task<OrderDetailsDto?> CreateAsync(CreateOrderDto order, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<OrderCreateStatusDto?> GetCreateStatusAsync(string requestReference, CancellationToken cancellationToken)
+        {
+            LastStatusReference = requestReference;
+            return Task.FromResult(status?.RequestReference == requestReference ? status : null);
+        }
         public Task<IReadOnlyList<OrderItemDto>> GetItemsAsync(int orderId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<OrderItemDto>>([]);
         public Task<IReadOnlyList<OrderPieceDto>> GetPiecesAsync(int orderId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<OrderPieceDto>>([]);
         public Task<IReadOnlyList<OrderFabricDto>> GetFabricsAsync(int orderId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<OrderFabricDto>>([]);
@@ -124,6 +179,7 @@ public sealed class DailyOrderWorkloadContractTests
     {
         public Task<IReadOnlyList<OrderListDto>> GetListAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<OrderListDto>>([]);
         public Task<OrderDetailsDto?> GetByIdAsync(int orderId, CancellationToken cancellationToken) => Task.FromResult<OrderDetailsDto?>(order);
+        public Task<OrderCreateStatusDto?> GetCreateStatusAsync(string requestReference, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<OrderDetailsDto?> CreateAsync(CreateOrderDto order, CancellationToken cancellationToken) => Task.FromResult<OrderDetailsDto?>(null);
         public Task<IReadOnlyList<OrderItemDto>> GetItemsAsync(int orderId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<OrderItemDto>>([]);
         public Task<IReadOnlyList<OrderPieceDto>> GetPiecesAsync(int orderId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<OrderPieceDto>>([]);
@@ -143,11 +199,12 @@ public sealed class DailyOrderWorkloadContractTests
             => throw new TailoringOrderEditConflictException("تم استخدام معرف العملية نفسه مع طلب مختلف.");
     }
 
-    private sealed class StubOrderRepository(OrderDetailsDto order) : IOrderRepository
+    private sealed class StubOrderRepository(OrderDetailsDto order, OrderCreateDisposition disposition = OrderCreateDisposition.CreatedNow) : IOrderRepository
     {
         public Task<IReadOnlyList<OrderListDto>> GetListAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<OrderListDto>>([]);
         public Task<OrderDetailsDto?> GetByIdAsync(int orderId, CancellationToken cancellationToken) => Task.FromResult<OrderDetailsDto?>(order);
-        public Task<OrderDetailsDto?> CreateAsync(CreateOrderDto dto, CancellationToken cancellationToken) => Task.FromResult<OrderDetailsDto?>(order);
+        public Task<OrderCreateStatusDto?> GetCreateStatusAsync(string requestReference, CancellationToken cancellationToken) => Task.FromResult<OrderCreateStatusDto?>(new(order.OrderId, order.OrderNumber, order.CustomerId, null, order.SaleCategory, requestReference));
+        public Task<OrderCreateResult?> CreateWithOutcomeAsync(CreateOrderDto dto, CancellationToken cancellationToken) => Task.FromResult<OrderCreateResult?>(new(order, disposition));
         public Task<IReadOnlyList<OrderItemDto>> GetItemsAsync(int orderId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<OrderItemDto>>([]);
         public Task<IReadOnlyList<OrderPieceDto>> GetPiecesAsync(int orderId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<OrderPieceDto>>([]);
         public Task<IReadOnlyList<OrderFabricDto>> GetFabricsAsync(int orderId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<OrderFabricDto>>([]);

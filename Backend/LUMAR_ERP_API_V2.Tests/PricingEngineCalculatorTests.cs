@@ -60,6 +60,45 @@ public sealed class PricingEngineCalculatorTests
         Assert.Equal(10560m, result.FinalPricePerPiece);
     }
 
+    public static TheoryData<int, int, decimal, decimal, decimal> ReferenceCostProfitScenarios => new()
+    {
+        { 0, 0, 0m, 0m, 2001.1111095m },
+        { 20, 0, 400.2222219m, 0m, 2401.3333314m },
+        { 0, 35, 0m, 700.388888325m, 2701.499997825m },
+        { 20, 35, 400.2222219m, 840.46666599m, 3241.79999739m },
+        { 10, 20, 200.11111095m, 440.24444409m, 2641.46666454m }
+    };
+
+    [Theory]
+    [MemberData(nameof(ReferenceCostProfitScenarios))]
+    public void Reference_full_cost_is_constant_when_only_profits_change(
+        int pieceProfitPercentage, int globalProfitPercentage, decimal expectedPieceProfit,
+        decimal expectedGlobalProfit, decimal expectedSalePrice)
+    {
+        const decimal expectedFullCost = 2001.1111095m;
+
+        var result = PricingEngineCalculator.Calculate(
+            consumptionPerPiece: 29m,
+            inchPrice: 30.5555555m,
+            sewingCost: 620m,
+            consumablesCost: 70m,
+            ironingAndPackagingCost: 75m,
+            fixedOperatingCost: 350m,
+            pieceProfitPercentage: pieceProfitPercentage,
+            globalProfitPercentage: globalProfitPercentage,
+            quantity: 1);
+
+        Assert.Equal(1115m, result.OperationalCostPerPiece);
+        Assert.Equal(886.1111095m, result.FabricCostPerPiece);
+        Assert.Equal(886.11m, decimal.Round(result.FabricCostPerPiece, 2));
+        Assert.Equal(expectedFullCost, result.FullCostPerPiece);
+        Assert.Equal(2001.11m, decimal.Round(result.FullCostPerPiece, 2));
+        Assert.Equal(expectedPieceProfit, result.PieceProfitValuePerPiece);
+        Assert.Equal(expectedFullCost + expectedPieceProfit, result.PriceAfterPieceProfitPerPiece);
+        Assert.Equal(expectedGlobalProfit, result.GlobalProfitValuePerPiece);
+        Assert.Equal(expectedSalePrice, result.FinalPricePerPiece);
+    }
+
     [Fact]
     public void Accepts_zero_global_profit_and_two_hundred_percent_piece_profit()
     {

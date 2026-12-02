@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -449,6 +450,43 @@ void main() {
     }, backend: backend);
   });
 
+  testWidgets('success replaces the pending record before statistics or receipt finish', (tester) async {
+    final backend = SalesBackend()..statistics = Completer<http.Response>();
+    await withSalesScreen(tester, (state) async {
+      await prepareOrder(tester, state);
+      final Future<void> saving = state.saveOrder();
+      await tester.pumpAndSettle();
+      expect(find.text('تم حفظ الطلب بنجاح. هل تريد طباعة إيصال الطلب الآن؟'), findsOneWidget);
+      expect(state.saveState, SalesSaveState.savedLocked);
+      final stored = await readStoredSession(tester);
+      expect(stored['orderId'], 81);
+      expect(stored['saveState'], 'savedLocked');
+      expect(stored, isNot(contains('createPayload')));
+      backend.statistics!.complete(jsonResponse({'message': 'Unavailable'}, 503));
+      await finishSave(tester, saving);
+      expect(state.saveState, SalesSaveState.savedLocked);
+    }, backend: backend);
+  });
+
+  testWidgets('authoritative rejection unlocks the draft and keeps its reference', (tester) async {
+    final backend = SalesBackend()..rejectNextCreate = true;
+    await withSalesScreen(tester, (state) async {
+      await prepareOrder(tester, state);
+      await save(tester, state);
+      expect(state.saveState, SalesSaveState.createRejected);
+      expect(find.text('تعذر حفظ الطلب — إعادة المحاولة'), findsOneWidget);
+      expect(find.text('الطلب مرفوض قبل الحفظ.'), findsOneWidget);
+      final stored = await readStoredSession(tester);
+      expect(stored['createPayload'], isNull);
+      expect(stored['saveState'], 'createRejected');
+      expect(backend.statusReferences, isEmpty);
+      expect(backend.committedOrders, isEmpty);
+      await save(tester, state);
+      expect(backend.orders.last['requestReference'], backend.orders.first['requestReference']);
+      expect(backend.committedOrders, hasLength(1));
+    }, backend: backend);
+  });
+
   testWidgets('saved edit mode preserves the existing order without creating duplicates', (tester) async {
     final backend = SalesBackend();
     await withSalesScreen(tester, (state) async {
@@ -642,17 +680,80 @@ void main() {
       await withSalesScreen(tester, (state) async {
         await prepareOrder(tester, state);
         await save(tester, state);
-        expect(state.saveState, SalesSaveState.draft);
-        final stored = await tester.runAsync(() => const FlutterSecureStorage().read(key: sessionKey));
-        expect(jsonDecode(stored!)['requestReference'], backend.orders.single['requestReference']);
+        expect(state.saveState, SalesSaveState.verifying);
+        await state.saveOrder();
+        expect(backend.orders, hasLength(1));
+        expect(backend.statusReferences, hasLength(1));
+        final stored = await readStoredSession(tester);
+        expect(stored['requestReference'], backend.orders.single['requestReference']);
+        expect(stored['saveState'], 'pendingVerification');
+        expect(stored['createMayHaveBeenSent'], true);
+        expect(stored['createResultReceived'], false);
+        expect(stored['createPayload'], backend.orders.single);
         final reopened = await reopen(tester);
+        await finishVerification(tester);
+        expect(reopened.saveState, SalesSaveState.pendingVerification);
+        expect(find.text('بانتظار التحقق من حفظ الطلب'), findsOneWidget);
+        final fields = tester.widget<AbsorbPointer>(find.byKey(const ValueKey('sales-draft-fields')));
+        expect(fields.absorbing, isTrue);
+        await reopened.searchCustomerByTerm('B');
+        expect(reopened.currentCustomerId, 1);
+        expect(backend.orders, hasLength(1));
         await save(tester, reopened);
         expect(backend.orders, hasLength(2));
         expect(backend.orders[1], backend.orders[0]);
+        expect(backend.committedOrders, hasLength(1));
         expect(reopened.saveState, SalesSaveState.savedLocked);
       }, backend: backend);
     });
   }
+
+  testWidgets('reconnect resolves a committed order after an initial miss without posting', (tester) async {
+    final signals = StreamController<List<ConnectivityResult>>.broadcast();
+    addTearDown(signals.close);
+    final backend = SalesBackend()..commitThenLoseResponse = true..statusOffline = true;
+    await withSalesScreen(tester, (state) async {
+      await prepareOrder(tester, state);
+      await save(tester, state);
+      await finishVerification(tester);
+      expect(state.saveState, SalesSaveState.pendingVerification);
+      expect(backend.statusReferences, hasLength(3));
+      expect(backend.orders, hasLength(1));
+      backend.statusOffline = false;
+      backend.statusMisses = 1;
+      signals.add([ConnectivityResult.wifi]);
+      await tester.pump();
+      await tester.pump();
+      expect(state.saveState, SalesSaveState.verifying);
+      expect(backend.orders, hasLength(1));
+      expect(backend.statusReferences, hasLength(4));
+      expect(find.text('جارٍ التحقق من حفظ الطلب'), findsOneWidget);
+      await finishVerification(tester);
+      expect(state.saveState, SalesSaveState.savedLocked);
+      expect(state.savedOrderId, 81);
+      expect(backend.statusReferences, everyElement(backend.orders.single['requestReference']));
+      expect(backend.statusReferences, hasLength(5));
+      expect(backend.orders, hasLength(1));
+      expect(backend.committedOrders, hasLength(1));
+      expect((await readStoredSession(tester))['saveState'], 'savedLocked');
+      expect(find.text('تم حفظ الطلب بنجاح. هل تريد طباعة إيصال الطلب الآن؟'), findsNothing);
+    }, backend: backend, connectivityChanges: signals.stream);
+  });
+
+  testWidgets('reopening automatically checks a committed order using the stored reference', (tester) async {
+    final backend = SalesBackend()..commitThenLoseResponse = true..statusOffline = true;
+    await withSalesScreen(tester, (state) async {
+      await prepareOrder(tester, state);
+      await save(tester, state);
+      backend.statusOffline = false;
+      final reopened = await reopen(tester);
+      expect(reopened.saveState, SalesSaveState.savedLocked);
+      expect(reopened.savedCustomerId, 1);
+      expect(reopened.savedRequestReference, backend.orders.single['requestReference']);
+      expect(backend.statusReferences, everyElement(reopened.savedRequestReference));
+      expect(backend.committedOrders, hasLength(1));
+    }, backend: backend);
+  });
 
   testWidgets('explicit new order uses a different reference', (tester) async {
     final backend = SalesBackend();
@@ -662,9 +763,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('طلب جديد').first);
       await tester.pumpAndSettle();
-      await prepareOrder(tester, state);
+      await prepareOrder(tester, state, customerTerm: 'B');
       await save(tester, state);
       expect(backend.orders, hasLength(2));
+      expect(backend.orders.last['customerId'], 2);
       expect(backend.orders[1]['requestReference'], isNot(backend.orders[0]['requestReference']));
     }, backend: backend);
   });
@@ -868,8 +970,8 @@ Future<void> select(WidgetTester tester, dynamic state, String term) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> prepareOrder(WidgetTester tester, dynamic state) async {
-  await select(tester, state, 'A');
+Future<void> prepareOrder(WidgetTester tester, dynamic state, {String customerTerm = 'A'}) async {
+  await select(tester, state, customerTerm);
   state.pieceTypes[0] = 'ثوب';
   state.fabricCodeControllers[0].text = 'FAB';
   await tester.runAsync(() async => await state.loadMeasurementPreview());
@@ -892,9 +994,20 @@ Future<void> confirmSwitch(WidgetTester tester, dynamic state) async {
 Future<dynamic> reopen(WidgetTester tester, {int? editOrderId}) async {
   await tester.pumpWidget(const SizedBox.shrink());
   await tester.runAsync(() async => await Future<void>.delayed(Duration.zero));
-  await tester.pumpWidget(MaterialApp(home: SalesScreen(editOrderId: editOrderId)));
+  await tester.pumpWidget(MaterialApp(home: SalesScreen(editOrderId: editOrderId, connectivityChanges: const Stream.empty())));
   await tester.pumpAndSettle();
   return tester.state(find.byType(SalesScreen));
+}
+
+Future<Map<String, dynamic>> readStoredSession(WidgetTester tester) async {
+  final stored = await tester.runAsync(() => const FlutterSecureStorage().read(key: sessionKey));
+  return jsonDecode(stored!) as Map<String, dynamic>;
+}
+
+Future<void> finishVerification(WidgetTester tester) async {
+  await tester.pump(const Duration(milliseconds: 650));
+  await tester.pump(const Duration(seconds: 2));
+  await tester.pumpAndSettle();
 }
 
 Map<String, dynamic> customer(bool second) => {
@@ -924,6 +1037,8 @@ const _pantsFields = [
 
 class SalesBackend {
   final orders = <Map<String, dynamic>>[];
+  final committedOrders = <String, Map<String, dynamic>>{};
+  final statusReferences = <String>[];
   final requests = <String>[];
   final quotes = <Map<String, dynamic>>[];
   final consumptionRequests = <Map<String, dynamic>>[];
@@ -935,6 +1050,11 @@ class SalesBackend {
   Completer<http.Response>? cashLookup;
   bool failNextOrder = false;
   bool loseResponse = false;
+  bool rejectNextCreate = false;
+  bool commitThenLoseResponse = false;
+  bool statusOffline = false;
+  int statusMisses = 0;
+  Completer<http.Response>? statistics;
   int editStatusCode = 200;
   Completer<http.Response>? editResponse;
   bool failNextEdit = false;
@@ -1010,15 +1130,47 @@ class SalesBackend {
       }
       return jsonResponse(editSnapshot(version: 'version-2'));
     }
-    if (path == '/orders') {
-      orders.add(jsonDecode(request.body) as Map<String, dynamic>);
+    if (path == '/orders/create-status' && request.method == 'GET') {
+      final reference = request.url.queryParameters['requestReference']!;
+      statusReferences.add(reference);
+      if (statusOffline) throw http.ClientException('Offline');
+      if (statusMisses > 0) {
+        statusMisses--;
+        return jsonResponse({}, 404);
+      }
+      final stored = committedOrders[reference];
+      return stored == null ? jsonResponse({}, 404) : jsonResponse({...stored, 'status': 'Found'});
+    }
+    if (path == '/orders' && request.method == 'GET') {
+      final response = statistics;
+      return response == null ? jsonResponse([]) : await response.future;
+    }
+    if (path == '/orders' && request.method == 'POST') {
+      final payload = jsonDecode(request.body) as Map<String, dynamic>;
+      orders.add(payload);
       if (rejectNextQuote) return rejectStaleQuote();
+      if (rejectNextCreate) {
+        rejectNextCreate = false;
+        return jsonResponse({'code': 'OrderCreateRejected', 'message': 'الطلب مرفوض قبل الحفظ.'}, 400);
+      }
       if (failNextOrder) {
         failNextOrder = false;
         if (loseResponse) throw http.ClientException('Response lost');
         return jsonResponse({'message': 'تعذر الحفظ'}, 503);
       }
-      return jsonResponse({'orderId': 81, 'orderNumber': 'ORD-81'}, 201);
+      final reference = payload['requestReference'] as String;
+      final saved = committedOrders.putIfAbsent(reference, () => {
+        'orderId': 81 + committedOrders.length,
+        'orderNumber': 'ORD-${81 + committedOrders.length}',
+        'customerId': payload['customerId'],
+        'saleCategory': payload['saleCategory'],
+        'requestReference': reference,
+      });
+      if (commitThenLoseResponse) {
+        commitThenLoseResponse = false;
+        throw http.ClientException('Response lost after commit');
+      }
+      return jsonResponse(saved, 201);
     }
     if (path == '/customers/search') {
       final delayed = nextSearch;
@@ -1172,7 +1324,8 @@ Map<String, dynamic> editSnapshot({
 Future<void> withSalesScreen(
   WidgetTester tester,
   Future<void> Function(dynamic state) body,
-  {SalesBackend? backend, int? editOrderId}
+  {SalesBackend? backend, int? editOrderId,
+  Stream<List<ConnectivityResult>> connectivityChanges = const Stream.empty()}
 ) async {
   tester.view.physicalSize = const Size(1600, 1200);
   tester.view.devicePixelRatio = 1;
@@ -1181,7 +1334,7 @@ Future<void> withSalesScreen(
   final client = MockClient((backend ?? SalesBackend()).respond);
   await http.runWithClient(() async {
     await SalesReferenceCache().forceRefresh();
-    await tester.pumpWidget(MaterialApp(home: SalesScreen(editOrderId: editOrderId)));
+    await tester.pumpWidget(MaterialApp(home: SalesScreen(editOrderId: editOrderId, connectivityChanges: connectivityChanges)));
     await tester.pumpAndSettle();
     final dynamic state = tester.state(find.byType(SalesScreen));
     try {

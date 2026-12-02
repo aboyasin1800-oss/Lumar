@@ -101,6 +101,7 @@ public sealed partial class FabricConsumablesFoundationIntegrationTests
         Assert.Equal("LUMAR_TAILORING_EDIT_TEST_20261101",new SqlConnectionStringBuilder(connectionString).InitialCatalog);
         var seed=await SeedAsync(connectionString);
         var receipt=await ReceiveOrderFabricAsync(connectionString,seed);
+        seed=seed with { FabricItemCode=receipt.ItemCode };
         var options=Options.Create(new DatabaseOptions { ConnectionString=connectionString });
         var readConnections=new ReadOnlySqlConnectionFactory(options);
         var writeConnections=new OperationalSqlConnectionFactory(options);
@@ -408,6 +409,7 @@ public sealed partial class FabricConsumablesFoundationIntegrationTests
         Assert.Equal("LUMAR_TAILORING_EDIT_TEST_20261101",new SqlConnectionStringBuilder(connectionString).InitialCatalog);
         var seed=await SeedAsync(connectionString);
         var receipt=await ReceiveOrderFabricAsync(connectionString,seed);
+        seed=seed with { FabricItemCode=receipt.ItemCode };
         var options=Options.Create(new DatabaseOptions { ConnectionString=connectionString });
         var readConnections=new ReadOnlySqlConnectionFactory(options);
         var writeConnections=new OperationalSqlConnectionFactory(options);

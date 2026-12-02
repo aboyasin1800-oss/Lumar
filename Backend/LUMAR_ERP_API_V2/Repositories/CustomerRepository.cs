@@ -496,7 +496,9 @@ public sealed class CustomerRepository(ReadOnlySqlConnectionFactory connections,
                 if (currentUser.CustomerId is null)
                     throw new UnauthorizedAccessException("لا توجد صلاحية لإنشاء فرد العائلة.");
 
-                var customerName = NormalizeCustomerName(request.CustomerName);
+                var customerName = string.IsNullOrWhiteSpace(request.CustomerName)
+                    ? null
+                    : NormalizeCustomerName(request.CustomerName);
                 var phoneNumber = NormalizeCustomerPhone(request.PhoneNumber);
                 var relationshipType = string.IsNullOrWhiteSpace(request.RelationshipType) ? "Family" : request.RelationshipType.Trim();
 
@@ -524,6 +526,9 @@ public sealed class CustomerRepository(ReadOnlySqlConnectionFactory connections,
                     committed = true;
                     return new LinkedCustomerAccessDto(existingCustomer.CustomerId, existingCustomer.CustomerCode, existingCustomer.CustomerName, relationshipType, "Managed", true);
                 }
+
+                if (customerName is null)
+                    throw new ArgumentException("اسم الفرد مطلوب لإنشاء عميل جديد.");
 
                 var customerCode = IdentityGenerator.GenerateCustomerCode();
 

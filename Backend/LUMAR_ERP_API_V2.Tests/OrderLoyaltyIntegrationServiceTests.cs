@@ -455,7 +455,8 @@ public sealed class OrderLoyaltyIntegrationServiceTests
 
         public Task<OrderDetailsDto?> GetByIdAsync(int orderId, CancellationToken cancellationToken) => Task.FromResult<OrderDetailsDto?>(orderId == Order.OrderId ? Order : null);
 
-        public Task<OrderDetailsDto?> CreateAsync(CreateOrderDto order, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<OrderCreateStatusDto?> GetCreateStatusAsync(string requestReference, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<OrderCreateResult?> CreateWithOutcomeAsync(CreateOrderDto order, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<IReadOnlyList<OrderItemDto>> GetItemsAsync(int orderId, CancellationToken cancellationToken) => Task.FromResult(Items.Where(x => x.OrderId == orderId).ToList() as IReadOnlyList<OrderItemDto>);
 

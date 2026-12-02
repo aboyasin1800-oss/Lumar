@@ -31,13 +31,22 @@ public sealed class FinancialPostingCallerIntegrationTests
                 Items = template.Items
             };
 
-            var created = await repository.CreateAsync(request, CancellationToken.None);
-            Assert.NotNull(created);
+            Assert.Null(await repository.GetCreateStatusAsync(requestReference, CancellationToken.None));
+            var creation = await repository.CreateWithOutcomeAsync(request, CancellationToken.None);
+            Assert.NotNull(creation);
+            Assert.Equal(OrderCreateDisposition.CreatedNow, creation.Disposition);
+            var created = creation.Order;
             await AssertPostingAsync($"{created.OrderNumber}:Advance", "CustomerAdvance", 25m, "1000", "1160");
 
-            var replayed = await repository.CreateAsync(request, CancellationToken.None);
+            var status = await repository.GetCreateStatusAsync(requestReference, CancellationToken.None);
+            Assert.NotNull(status);
+            Assert.Equal((created.OrderId, created.OrderNumber, created.CustomerId, created.SaleCategory),
+                (status.OrderId, status.OrderNumber, status.CustomerId, status.SaleCategory));
+            var replayed = await repository.CreateWithOutcomeAsync(request, CancellationToken.None);
             Assert.NotNull(replayed);
-            Assert.Equal(created.OrderId, replayed!.OrderId);
+            Assert.Equal(OrderCreateDisposition.ExistingReplay, replayed.Disposition);
+            Assert.Equal(created.OrderId, replayed.Order.OrderId);
+            Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM dbo.Orders WHERE SaleReference = @reference", requestReference));
             Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM dbo.FinancialTransactions WHERE ReferenceNumber = @reference AND TransactionType = N'CustomerAdvance'", $"{created.OrderNumber}:Advance"));
         });
     }

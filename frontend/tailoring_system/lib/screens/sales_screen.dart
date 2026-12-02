@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -32,7 +33,10 @@ enum SalesViewMode {
   fullscreen,
 }
 
-enum SalesSaveState { draft, saving, savedLocked, savedEdit, updating }
+enum SalesSaveState {
+  draft, saving, pendingVerification, verifying, createRejected,
+  savedLocked, savedEdit, updating,
+}
 
 DateTime calculateDeliveryDateFromDays(int days, {DateTime? base}) {
   final anchor = (base ?? DateTime.now()).toLocal();
@@ -104,9 +108,10 @@ class _PieceFocusNodes {
 }
 
 class SalesScreen extends StatefulWidget {
-  const SalesScreen({super.key, this.editOrderId});
+  const SalesScreen({super.key, this.editOrderId, this.connectivityChanges});
 
   final int? editOrderId;
+  final Stream<List<ConnectivityResult>>? connectivityChanges;
 
   @override
   State<SalesScreen> createState() => _SalesScreenState();
@@ -114,6 +119,12 @@ class SalesScreen extends StatefulWidget {
 
 class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   static const _activeSessionStorageKey = 'lumar_sales_active_session_v1';
+  static const _createTimeout = Duration(seconds: 20);
+  static const _createStatusTimeout = Duration(seconds: 4);
+  static const _createStatusRetryDelays = [
+    Duration(milliseconds: 600),
+    Duration(seconds: 2),
+  ];
   static const _baseUrl = String.fromEnvironment(
     'LUMAR_API_URL',
     defaultValue: 'http://127.0.0.1:5093',
@@ -186,10 +197,20 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   bool get _savingOrder =>
       saveState == SalesSaveState.saving ||
       saveState == SalesSaveState.updating;
+    bool get _verifyingCreate => saveState == SalesSaveState.verifying;
+    bool get _saveBlocked => _isInitialLoading || _savingOrder ||
+      _verifyingCreate ||
+      (saveState == SalesSaveState.pendingVerification && !_createRetryAvailable);
   bool get _draftEditable =>
-      (saveState == SalesSaveState.draft && _pendingCreatePayload == null) ||
+      (!_isInitialLoading && _pendingCreatePayload == null &&
+        (saveState == SalesSaveState.draft || saveState == SalesSaveState.createRejected)) ||
       (saveState == SalesSaveState.savedEdit && _pendingEditPayload == null);
   Map<String, dynamic>? _pendingCreatePayload;
+    bool _createRetryAvailable = false;
+    bool _verifyCreateAgain = false;
+    bool _writingSavedMarker = false;
+    Timer? _createStatusTimer;
+    StreamSubscription<List<ConnectivityResult>>? _createConnectivitySubscription;
   String? _editVersion;
   String? _initialEditDeliveryDate;
   bool _editCanAddPiece = false;
@@ -269,7 +290,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   final AuthenticatedApiClient _api =
       AuthenticatedApiClient(auth: AuthState.instance, baseUrl: _baseUrl);
   Future<void>? _initializationCoordinatorFuture;
-  Future<void>? _persistedSessionRestoreFuture;
+  Future<bool>? _persistedSessionRestoreFuture;
   Future<void>? _initialSessionRefreshFuture;
   final Map<int, Future<void>> _customerSummaryLoads = {};
   final Map<int, Future<void>> _initialPieceEvaluations = {};
@@ -416,14 +437,27 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       _initializationCoordinatorFuture ??= _runInitializationCoordinator();
 
   Future<void> _runInitializationCoordinator() async {
+    final bool restored;
+    try {
+      restored = !_isTailoringEdit && await _restorePersistedSession();
+    } catch (error) {
+      debugPrint('Failed to restore sales session: $error');
+      _showMessage('تعذر استعادة جلسة الحفظ. أعد فتح شاشة المبيعات.');
+      return;
+    }
+    if (!mounted) return;
+    if (_pendingCreatePayload != null) {
+      setState(() => _isInitialLoading = false);
+      _verifyPendingCreate();
+    }
     final snapshot = await _referenceCache.load();
     if (!mounted) return;
     _applyReferenceSnapshot(snapshot);
     setState(() => _isInitialLoading = false);
     if (widget.editOrderId case final orderId?) {
       await _loadTailoringEditSnapshot(orderId);
-    } else {
-      await _restorePersistedSession();
+    } else if (restored && _draftEditable) {
+      await _runInitialSessionRefresh();
     }
     if (!mounted) return;
     unawaited(_refreshReferenceInBackground());
@@ -823,7 +857,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   }
 
   Future<void> saveOrder() async {
-    if (_savingOrder) return;
+    if (_saveBlocked) return;
     if (saveState == SalesSaveState.savedLocked) {
       _showMessage(_isTailoringEdit
           ? 'تم حفظ الطلب $savedOrderNumber بالفعل.'
@@ -839,6 +873,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       _showMessage('تعذر تحديد الطلب المراد تعديله. أعد فتح الطلب من تفاصيله.');
       return;
     }
+    final retryingPending = saveState == SalesSaveState.pendingVerification;
+    var verify = retryingPending;
     setState(() => saveState = SalesSaveState.saving);
     FocusScope.of(context).unfocus();
     _invalidateDraftWork();
@@ -846,58 +882,142 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       if (_pendingCreatePayload == null) {
         await _prepareOrder();
       }
-      if (_pendingCreatePayload == null || !mounted) return;
+      final payload = _pendingCreatePayload;
+      if (payload == null || !mounted) return;
       await _saveCurrentSessionToStorage(includeSaving: true);
-      final decoded = await _api.postObject('/orders', _pendingCreatePayload!);
-      final orderId = int.tryParse(decoded['orderId']?.toString() ?? '');
-      final orderNumber = decoded['orderNumber']?.toString();
-      if (orderId == null ||
-          orderId <= 0 ||
-          orderNumber == null ||
-          orderNumber.trim().isEmpty) {
-        throw const FormatException('Missing saved order identity');
-      }
-      savedOrderId = orderId;
-      savedOrderNumber = orderNumber;
-      savedCustomerId = _pendingCreatePayload!['customerId'] as int;
-      savedRequestReference = _orderRequestReference;
-      saveState = SalesSaveState.savedLocked;
-      await _loadOrderStatistics();
-      if (mounted) {
-        setState(() {});
-        await _showSavedReceiptPrompt(orderId);
-      }
-      try {
-        await _writeSavedMarker();
-      } catch (error) {
-        debugPrint('Failed to persist saved order marker: $error');
-      }
-      _showMessage('تم حفظ الطلب $savedOrderNumber بنجاح.');
+      if (!mounted) return;
+      verify = true;
+      final decoded = await _api.postObject('/orders', payload).timeout(_createTimeout);
+      if (!mounted) return;
+      await _acceptCreatedOrder(decoded, payload, fromStatus: false);
     } on ApiClientException catch (error) {
-      if (_isStaleMeasurementCostQuote(error)) {
+      if (!mounted) return;
+      final stale = _isStaleMeasurementCostQuote(error);
+      if (!retryingPending && (stale || error.payload?['code'] == 'OrderCreateRejected')) {
+        final payload = _pendingCreatePayload;
         _pendingCreatePayload = null;
-        _invalidateMeasurementCostQuotes();
-        await _persistSessionQuietly(includeSaving: true);
+        try {
+          await _saveCurrentSessionToStorage(includeSaving: true, createRejected: true);
+          verify = false;
+          if (mounted && stale) _invalidateMeasurementCostQuotes();
+        } catch (storageError) {
+          _pendingCreatePayload = payload;
+          debugPrint('Failed to persist create rejection: $storageError');
+        }
       }
-      _showMessage(error.message);
+      if (!verify) _showMessage(error.message);
     } catch (error) {
       debugPrint('Order creation failed: $error');
-      _showMessage('تعذر تأكيد الحفظ. أعد المحاولة بنفس الطلب.');
+      if (!verify) _showMessage('تعذر تجهيز حفظ الطلب. أعد المحاولة.');
     } finally {
-      if (saveState == SalesSaveState.saving) {
-        saveState = SalesSaveState.draft;
-      }
-      if (mounted) {
-        setState(() {});
-        if (saveState == SalesSaveState.savedLocked) {
-          _requestFocusAfterFrame(newOrderFocusNode);
+      if (mounted && saveState == SalesSaveState.saving) {
+        setState(() {
+          saveState = verify ? SalesSaveState.pendingVerification : SalesSaveState.createRejected;
+          _createRetryAvailable = false;
+        });
+        if (verify) {
+          _showMessage('بانتظار التحقق من حفظ الطلب');
+          _verifyPendingCreate();
         }
       }
     }
   }
 
+  Future<void> _acceptCreatedOrder(Map<String, dynamic> response,
+      Map<String, dynamic> payload, {required bool fromStatus}) async {
+    final orderId = int.tryParse(response['orderId']?.toString() ?? '');
+    final orderNumber = response['orderNumber']?.toString().trim();
+    final customerId = int.tryParse(response['customerId']?.toString() ?? '');
+    final reference = payload['requestReference'] as String;
+    if (orderId == null || orderId <= 0 || orderNumber == null || orderNumber.isEmpty ||
+        customerId != payload['customerId'] || response['saleCategory'] != payload['saleCategory'] ||
+        (fromStatus && (response['status'] != 'Found' || response['requestReference'] != reference))) {
+      throw const FormatException('Missing or mismatched order creation identity');
+    }
+    setState(() {
+      savedOrderId = orderId;
+      savedOrderNumber = orderNumber;
+      savedCustomerId = customerId;
+      savedRequestReference = reference;
+      saveState = SalesSaveState.savedLocked;
+    });
+    _createStatusTimer?.cancel();
+    unawaited(_createConnectivitySubscription?.cancel());
+    _createConnectivitySubscription = null;
+    final persisted = await _persistCreatedOrder();
+    if (!mounted) return;
+    if (persisted) _showMessage('تم حفظ الطلب $savedOrderNumber بنجاح.');
+    unawaited(_loadOrderStatistics());
+    if (!fromStatus && persisted) await _showSavedReceiptPrompt(orderId);
+    if (mounted) _requestFocusAfterFrame(newOrderFocusNode);
+  }
+
+  Future<bool> _persistCreatedOrder() async {
+    if (_writingSavedMarker) return false;
+    setState(() => _writingSavedMarker = true);
+    try {
+      await _writeSavedMarker();
+      if (mounted) _pendingCreatePayload = null;
+      return true;
+    } catch (error) {
+      debugPrint('Failed to persist saved order marker: $error');
+      _showMessage('تم حفظ الطلب، لكن تعذر تثبيت النتيجة على الجهاز.');
+      return false;
+    } finally {
+      if (mounted) setState(() => _writingSavedMarker = false);
+    }
+  }
+
+  void _verifyPendingCreate({bool connectionChanged = false}) {
+    final payload = _pendingCreatePayload;
+    if (!mounted || payload == null) return;
+    if (_verifyingCreate) {
+      _verifyCreateAgain |= connectionChanged;
+      return;
+    }
+    if (saveState != SalesSaveState.pendingVerification) return;
+    _createConnectivitySubscription ??= (widget.connectivityChanges ??
+        Connectivity().onConnectivityChanged).listen((results) {
+      if (results.any((result) => result != ConnectivityResult.none)) {
+        _verifyPendingCreate(connectionChanged: true);
+      }
+    }, onError: (Object error) => debugPrint('Order connectivity monitor: $error'));
+    setState(() {
+      saveState = SalesSaveState.verifying;
+      _createRetryAvailable = false;
+    });
+    unawaited(_readCreateStatus(payload, 0));
+  }
+
+  Future<void> _readCreateStatus(Map<String, dynamic> payload, int attempt) async {
+    final query = Uri(queryParameters: {'requestReference': payload['requestReference'] as String}).query;
+    try {
+      final status = await _api.getObject('/orders/create-status?$query').timeout(_createStatusTimeout);
+      if (!mounted || !_verifyingCreate || !identical(payload, _pendingCreatePayload)) return;
+      await _acceptCreatedOrder(status, payload, fromStatus: true);
+      return;
+    } catch (error) {
+      if (error is! ApiClientException || error.statusCode != 404) {
+        debugPrint('Order create status remains unknown: $error');
+      }
+    }
+    if (!mounted || !_verifyingCreate || !identical(payload, _pendingCreatePayload)) return;
+    if (attempt < _createStatusRetryDelays.length) {
+      _createStatusTimer = Timer(_createStatusRetryDelays[attempt],
+          () => unawaited(_readCreateStatus(payload, attempt + 1)));
+    } else {
+      final verifyAgain = _verifyCreateAgain;
+      _verifyCreateAgain = false;
+      setState(() {
+        saveState = SalesSaveState.pendingVerification;
+        _createRetryAvailable = true;
+      });
+      if (verifyAgain) _verifyPendingCreate();
+    }
+  }
+
   Future<bool> _confirmAndSaveOrder() async {
-    if (_savingOrder || _saveConfirmationOpen) return false;
+    if (_saveBlocked || _saveConfirmationOpen) return false;
     _saveConfirmationOpen = true;
     try {
       final confirmed = await showDialog<bool>(
@@ -1638,40 +1758,41 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     await loadMeasurementPreview();
   }
 
-  Future<void> _restorePersistedSession() =>
+  Future<bool> _restorePersistedSession() =>
       _persistedSessionRestoreFuture ??= _restorePersistedSessionOnce();
 
-  Future<void> _restorePersistedSessionOnce() async {
+  Future<bool> _restorePersistedSessionOnce() async {
     final epoch = _draftEpoch;
     final raw = await _queueSessionStorage(
         () => _sessionStorage.read(key: _activeSessionStorageKey));
-    if (!mounted || epoch != _draftEpoch || !_draftEditable) return;
-    if (raw == null || raw.trim().isEmpty) return;
-
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic>) return;
-      if (decoded['saveState'] == SalesSaveState.savedLocked.name) {
-        await _clearPersistedSession();
-        return;
-      }
-      if (decoded['schemaVersion'] != 2) {
-        await _clearPersistedSession();
-        return;
-      }
-      final draft = _SalesDraft.fromJson(decoded);
-      if (!mounted) return;
-      setState(() {
-        _applyDraftToCurrentState(draft);
-      });
-      if (_pendingCreatePayload == null) await _runInitialSessionRefresh();
-    } catch (_) {
+    if (!mounted || epoch != _draftEpoch || raw == null || raw.trim().isEmpty) return false;
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<String, dynamic>) throw const FormatException('Invalid sales session');
+    if (decoded['saveState'] == SalesSaveState.savedLocked.name) {
       await _clearPersistedSession();
+      return false;
     }
+    if (decoded['schemaVersion'] != 2) throw const FormatException('Unsupported sales session');
+    final draft = _SalesDraft.fromJson(decoded);
+    final payload = draft.createPayload;
+    if (payload != null && (draft.requestReference == null || draft.requestReference!.trim().isEmpty ||
+        draft.requestReference != payload['requestReference'] || draft.customerId <= 0 ||
+        draft.customerId != payload['customerId'] || payload['saleCategory'] != 'TailoringOrder')) {
+      throw const FormatException('Inconsistent pending order identity');
+    }
+    setState(() {
+      _applyDraftToCurrentState(draft);
+      if (payload != null) {
+        saveState = SalesSaveState.pendingVerification;
+      } else if (decoded['saveState'] == SalesSaveState.createRejected.name) {
+        saveState = SalesSaveState.createRejected;
+      }
+    });
+    return true;
   }
 
   Future<void> _saveCurrentSessionToStorage(
-      {bool includeSaving = false}) async {
+      {bool includeSaving = false, bool createRejected = false}) async {
     if (saveState == SalesSaveState.savedLocked) {
       await _writeSavedMarker();
       return;
@@ -1683,7 +1804,15 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     }
 
     final draft = _captureDraft(_nextSessionNumber);
-    final payload = jsonEncode(draft.toJson());
+    final record = draft.toJson();
+    if (_pendingCreatePayload != null) {
+      record['saveState'] = SalesSaveState.pendingVerification.name;
+      record['createMayHaveBeenSent'] = true;
+      record['createResultReceived'] = false;
+    } else if (createRejected || saveState == SalesSaveState.createRejected) {
+      record['saveState'] = SalesSaveState.createRejected.name;
+    }
+    final payload = jsonEncode(record);
     await _queueSessionStorage(() =>
         _sessionStorage.write(key: _activeSessionStorageKey, value: payload));
   }
@@ -1691,9 +1820,11 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   Future<void> _clearPersistedSession() => _queueSessionStorage(
       () => _sessionStorage.delete(key: _activeSessionStorageKey));
 
-  Future<void> _persistSessionQuietly({bool includeSaving = false}) async {
+  Future<void> _persistEditableSessionQuietly() async {
+    if (_isTailoringEdit || _isInitialLoading || _savingOrder ||
+        _pendingCreatePayload != null || saveState == SalesSaveState.savedLocked) return;
     try {
-      await _saveCurrentSessionToStorage(includeSaving: includeSaving);
+      await _saveCurrentSessionToStorage();
     } catch (error) {
       debugPrint('Failed to persist sales session: $error');
     }
@@ -2447,7 +2578,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    unawaited(_persistSessionQuietly());
+    _createStatusTimer?.cancel();
+    unawaited(_createConnectivitySubscription?.cancel());
+    unawaited(_persistEditableSessionQuietly());
     ScreenChromeState.instance.setHideTopChrome(false);
     _cancelQuantityDebounces();
     for (final revision in _pieceRevisions) {
@@ -2506,7 +2639,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
-      unawaited(_persistSessionQuietly());
+      unawaited(_persistEditableSessionQuietly());
+    } else if (state == AppLifecycleState.resumed) {
+      _verifyPendingCreate(connectionChanged: true);
     }
   }
 
@@ -2696,6 +2831,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
             ),
           ),
           onPressed: !_isTailoringEdit &&
+              !_writingSavedMarker &&
                   (_draftEditable || saveState == SalesSaveState.savedLocked)
               ? _startNewSession
               : null,
@@ -2851,15 +2987,15 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
             trailing: FilledButton.icon(
               key: const ValueKey('sales-new-order'),
               focusNode: newOrderFocusNode,
-              onPressed: _startNewSession,
+              onPressed: _writingSavedMarker ? null : _startNewSession,
               icon: const Icon(Icons.add),
               label: const Text('طلب جديد'),
             ),
           ),
-        if (_pendingCreatePayload != null && saveState == SalesSaveState.draft)
+        if (saveState == SalesSaveState.pendingVerification)
           const ListTile(
             leading: Icon(Icons.pending_outlined),
-            title: Text('بانتظار تأكيد الحفظ'),
+            title: Text('بانتظار التحقق من حفظ الطلب'),
           ),
         AbsorbPointer(
           key: const ValueKey('sales-draft-fields'),
@@ -2885,39 +3021,47 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                 borderRadius: BorderRadius.circular(5),
               ),
             ),
-            onPressed: _savingOrder ? null : _confirmAndSaveOrder,
+            onPressed: _saveBlocked ? null : _confirmAndSaveOrder,
             child: _savingOrder
-                ? SizedBox.square(
-                    dimension: 18,
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2, color: theme.colorScheme.onPrimary),
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox.square(dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: theme.colorScheme.onPrimary)),
+                      const SizedBox(width: 8),
+                      Text(saveState == SalesSaveState.updating ? 'جارٍ تحديث الطلب' : 'جارٍ حفظ الطلب'),
+                    ],
                   )
-                : Text(saveState == SalesSaveState.savedLocked
-                    ? 'الطلب محفوظ'
-                    : saveState == SalesSaveState.savedEdit
-                        ? 'تحديث الطلب'
-                        : _pendingCreatePayload != null
-                            ? 'إعادة محاولة الحفظ'
-                            : 'حفظ الطلب'),
+                : Text(switch (saveState) {
+                    SalesSaveState.verifying => 'جارٍ التحقق من حفظ الطلب',
+                    SalesSaveState.pendingVerification => 'إعادة محاولة الحفظ',
+                    SalesSaveState.createRejected => 'تعذر حفظ الطلب — إعادة المحاولة',
+                    SalesSaveState.savedLocked => 'تم حفظ الطلب',
+                    SalesSaveState.savedEdit => 'تحديث الطلب',
+                    _ => 'حفظ الطلب',
+                  }),
           ),
         ),
       ]),
     );
   }
 
-  void _startNewSession() {
+  Future<void> _startNewSession() async {
     if (_isTailoringEdit ||
+        _isInitialLoading ||
         _savingOrder ||
         (_pendingCreatePayload != null &&
             saveState != SalesSaveState.savedLocked)) {
       return;
     }
+    if (saveState == SalesSaveState.savedLocked && _pendingCreatePayload != null &&
+        !await _persistCreatedOrder()) return;
+    if (!mounted) return;
     if (saveState == SalesSaveState.savedEdit) {
       saveState = SalesSaveState.savedLocked;
     }
     FocusScope.of(context).unfocus();
-    final archived =
-        saveState == SalesSaveState.draft && _hasMeaningfulSessionData();
+    final archived = _draftEditable && _hasMeaningfulSessionData();
     if (archived) _drafts.add(_captureDraft(_nextSessionNumber));
     _nextSessionNumber++;
     unawaited(_clearPersistedSession());
