@@ -145,6 +145,21 @@ class TailoringOrderDocumentsPrinting {
       const String.fromEnvironment('LUMAR_API_URL',
           defaultValue: 'http://127.0.0.1:5093'),
     );
+    return renderPdf(
+      data,
+      finalInvoice: finalInvoice,
+      font: font,
+      header: header,
+    );
+  }
+
+  @visibleForTesting
+  static Future<Uint8List> renderPdf(
+    TailoringOrderPrintData data, {
+    required bool finalInvoice,
+    required pw.Font font,
+    required DocumentPrintHeader header,
+  }) async {
     final pdf = pw.Document();
     final dateFormat = DateFormat('yyyy/MM/dd');
     final headerWidget = await DocumentPrintSupport.buildHeader(header, font);
@@ -162,6 +177,109 @@ class TailoringOrderDocumentsPrinting {
             'تابع حالة طلبك من تطبيق LUMAR Mobile (لومار موبايل)، وستصلك رسالة عند جاهزية الطلب للاستلام لومار سعداء بخدمتكم تقبلو خالص تحياتنا شكرى لختياركم لومار.',
           ];
 
+    pw.Text detail(String text, {double size = 10}) => pw.Text(
+          text,
+          textAlign: pw.TextAlign.right,
+          style: pw.TextStyle(font: font, fontSize: size),
+        );
+
+    final title = pw.Text(
+      finalInvoice ? 'الفاتورة النهائية لطلب تفصيل' : 'إيصال طلب تفصيل',
+      textAlign: pw.TextAlign.center,
+      style: pw.TextStyle(font: font, fontSize: 16, fontWeight: pw.FontWeight.bold),
+    );
+    final orderNumber = detail('رقم الطلب: ${data.order.number}', size: 11);
+    final customerDetails = [
+      pw.Text('بيانات العميل',
+          style: pw.TextStyle(font: font, fontWeight: pw.FontWeight.bold)),
+      detail('الاسم: ${data.customer.name}'),
+      detail('الكود: ${data.customer.code ?? '-'}'),
+      detail('الهاتف: ${data.customer.phoneNumber ?? '-'}'),
+    ];
+    final orderDate = detail(
+        'تاريخ الطلب: ${dateFormat.format(finalInvoice ? data.order.createdDate : data.order.orderDate)}');
+    final pickupDate = detail(
+        'موعد الاستلام: ${data.order.deliveryDate == null ? '-' : dateFormat.format(data.order.deliveryDate!)}');
+    final totalPieces = detail('إجمالي القطع: ${data.totalPieces}');
+    final itemsTable = pw.TableHelper.fromTextArray(
+      headers: [
+        'القطعة',
+        'العدد',
+        'الكتالوج',
+        'كود القماش',
+        'نوع القماش',
+        'لون القماش',
+      ],
+      headerStyle:
+          pw.TextStyle(font: font, fontSize: 8, fontWeight: pw.FontWeight.bold),
+      cellStyle: pw.TextStyle(font: font, fontSize: 8),
+      cellPadding: finalInvoice
+          ? const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 3)
+          : const pw.EdgeInsets.all(5),
+      columnWidths: finalInvoice
+          ? const {
+              0: pw.FlexColumnWidth(1.3),
+              1: pw.FlexColumnWidth(0.6),
+              2: pw.FlexColumnWidth(1.25),
+              3: pw.FlexColumnWidth(1.25),
+              4: pw.FlexColumnWidth(1.4),
+              5: pw.FlexColumnWidth(1.2),
+            }
+          : null,
+      data: data.items
+          .map((item) => [
+                item.pieceType,
+                '${item.quantity}',
+                item.catalogNumber ?? '-',
+                item.fabricCode ?? '-',
+                item.fabricType ?? '-',
+                item.fabricColor ?? '-',
+              ])
+          .toList(),
+    );
+    final money = NumberFormat('#,##0.00');
+    pw.Widget amountCell(String label, double amount) => pw.Padding(
+          padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+            children: [
+              pw.Text(label,
+                  textAlign: pw.TextAlign.center,
+                  style: pw.TextStyle(
+                      font: font, fontSize: 10, fontWeight: pw.FontWeight.bold)),
+              pw.SizedBox(height: 2),
+              pw.Text(money.format(amount),
+                  textAlign: pw.TextAlign.center,
+                  textDirection: pw.TextDirection.ltr,
+                  style: pw.TextStyle(font: font, fontSize: 10)),
+            ],
+          ),
+        );
+    final termsBox = pw.Container(
+      decoration: pw.BoxDecoration(
+          border: pw.Border.all(color: PdfColors.grey400)),
+      padding: pw.EdgeInsets.all(finalInvoice ? 5 : 7),
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+        children: [
+          pw.Text(
+              finalInvoice ? 'شروط الفاتورة' : ' عزيزي العميل تنبه لهذه الشروط ',
+              textAlign: pw.TextAlign.right,
+              style: pw.TextStyle(
+                  font: font, fontSize: 11, fontWeight: pw.FontWeight.bold)),
+          pw.SizedBox(height: finalInvoice ? 3 : 4),
+          for (var index = 0; index < terms.length; index++)
+            pw.Padding(
+              padding: pw.EdgeInsets.only(bottom: finalInvoice ? 2 : 3),
+              child: pw.Text('${index + 1}. ${terms[index]}',
+                  textAlign: pw.TextAlign.right,
+                  textDirection: pw.TextDirection.rtl,
+                  style: pw.TextStyle(font: font, fontSize: 8.5)),
+            ),
+        ],
+      ),
+    );
+
     pdf.addPage(
       pw.MultiPage(
         pageFormat: const PdfPageFormat(
@@ -173,140 +291,91 @@ class TailoringOrderDocumentsPrinting {
           textDirection: pw.TextDirection.rtl,
           child: headerWidget,
         ),
-        build: (_) => [
-          pw.Directionality(
-            textDirection: pw.TextDirection.rtl,
-            child: pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-                children: [
-                  pw.SizedBox(height: 8),
-                  pw.Text(
-                      finalInvoice
-                          ? 'الفاتورة النهائية لطلب تفصيل'
-                          : 'إيصال طلب تفصيل',
-                      textAlign: pw.TextAlign.center,
-                      style: pw.TextStyle(
-                          font: font,
-                          fontSize: 16,
-                          fontWeight: pw.FontWeight.bold)),
-                  pw.Text('رقم الطلب: ${data.order.number}',
-                      textAlign: pw.TextAlign.right,
-                      style: pw.TextStyle(font: font, fontSize: 11)),
-                  if (finalInvoice)
-                    pw.Text('حالة الطلب: تم التسليم',
-                        textAlign: pw.TextAlign.right,
-                        style: pw.TextStyle(font: font, fontSize: 11)),
-                  pw.SizedBox(height: 6),
-                  pw.Text('بيانات العميل',
-                      style: pw.TextStyle(
-                          font: font, fontWeight: pw.FontWeight.bold)),
-                  pw.Text('الاسم: ${data.customer.name}',
-                      textAlign: pw.TextAlign.right,
-                      style: pw.TextStyle(font: font, fontSize: 10)),
-                  pw.Text('الكود: ${data.customer.code ?? '-'}',
-                      textAlign: pw.TextAlign.right,
-                      style: pw.TextStyle(font: font, fontSize: 10)),
-                  pw.Text('الهاتف: ${data.customer.phoneNumber ?? '-'}',
-                      textAlign: pw.TextAlign.right,
-                      style: pw.TextStyle(font: font, fontSize: 10)),
-                  pw.SizedBox(height: 6),
-                  pw.Text(
-                      'تاريخ الطلب: ${dateFormat.format(finalInvoice ? data.order.createdDate : data.order.orderDate)}',
-                      textAlign: pw.TextAlign.right,
-                      style: pw.TextStyle(font: font, fontSize: 10)),
-                  pw.Text(
-                      'موعد الاستلام: ${data.order.deliveryDate == null ? '-' : dateFormat.format(data.order.deliveryDate!)}',
-                      textAlign: pw.TextAlign.right,
-                      style: pw.TextStyle(font: font, fontSize: 10)),
-                  if (finalInvoice && data.order.revenueRecognizedAt != null)
-                    pw.Text(
-                        'تاريخ التسليم: ${dateFormat.format(data.order.revenueRecognizedAt!)}',
-                        textAlign: pw.TextAlign.right,
-                        style: pw.TextStyle(font: font, fontSize: 10)),
-                  pw.Text('إجمالي القطع: ${data.totalPieces}',
-                      textAlign: pw.TextAlign.right,
-                      style: pw.TextStyle(font: font, fontSize: 10)),
-                  pw.SizedBox(height: 8),
-                  pw.TableHelper.fromTextArray(
-                    headers: [
-                      'القطعة',
-                      'العدد',
-                      'الكتالوج',
-                      'كود القماش',
-                      'نوع القماش',
-                      'لون القماش'
-                    ],
-                    headerStyle: pw.TextStyle(
-                        font: font,
-                        fontSize: 8,
-                        fontWeight: pw.FontWeight.bold),
-                    cellStyle: pw.TextStyle(font: font, fontSize: 8),
-                    data: data.items
-                        .map((item) => [
-                              item.pieceType,
-                              '${item.quantity}',
-                              item.catalogNumber ?? '-',
-                              item.fabricCode ?? '-',
-                              item.fabricType ?? '-',
-                              item.fabricColor ?? '-'
-                            ])
-                        .toList(),
-                  ),
-                  pw.SizedBox(height: 8),
-                  pw.Text(
-                      'القيمة الإجمالية: ${NumberFormat('#,##0.00').format(data.order.totalAmount)}',
-                      textAlign: pw.TextAlign.right,
-                      style: pw.TextStyle(font: font, fontSize: 10)),
-                  pw.Text(
-                      'الخصم: ${NumberFormat('#,##0.00').format(data.order.discountAmount)}',
-                      textAlign: pw.TextAlign.right,
-                      style: pw.TextStyle(font: font, fontSize: 10)),
-                  if (finalInvoice)
-                    pw.Text(
-                        'المدفوع فعليًا: ${NumberFormat('#,##0.00').format(data.order.paidAmount)}',
-                        textAlign: pw.TextAlign.right,
-                        style: pw.TextStyle(font: font, fontSize: 10)),
-                  if (!finalInvoice)
-                    pw.Text(
-                        'المدفوع مقدمًا: ${NumberFormat('#,##0.00').format(data.order.paidAmount)}',
-                        textAlign: pw.TextAlign.right,
-                        style: pw.TextStyle(font: font, fontSize: 10)),
-                  pw.Text(
-                      'المتبقي: ${NumberFormat('#,##0.00').format(data.order.remainingAmount)}',
-                      textAlign: pw.TextAlign.right,
-                      style: pw.TextStyle(font: font, fontSize: 10)),
-                  pw.SizedBox(height: 10),
-                  pw.Container(
-                    decoration: pw.BoxDecoration(
-                        border: pw.Border.all(color: PdfColors.grey400)),
-                    padding: const pw.EdgeInsets.all(7),
-                    child: pw.Column(
+        build: (_) => finalInvoice
+            ? [
+                pw.SizedBox(height: 6),
+                title,
+                pw.SizedBox(height: 6),
+                pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Expanded(
+                      child: pw.Column(
                         crossAxisAlignment: pw.CrossAxisAlignment.stretch,
                         children: [
-                          pw.Text(
-                              finalInvoice
-                                  ? 'شروط الفاتورة'
-                                  : ' عزيزي العميل تنبه لهذه الشروط ',
-                              textAlign: pw.TextAlign.right,
-                              style: pw.TextStyle(
-                                  font: font,
-                                  fontSize: 11,
-                                  fontWeight: pw.FontWeight.bold)),
-                          pw.SizedBox(height: 4),
-                          for (var i = 0; i < terms.length; i++)
-                            pw.Padding(
-                              padding: const pw.EdgeInsets.only(bottom: 3),
-                              child: pw.Text('${i + 1}. ${terms[i]}',
-                                  textAlign: pw.TextAlign.right,
-                                  textDirection: pw.TextDirection.rtl,
-                                  style:
-                                      pw.TextStyle(font: font, fontSize: 8.5)),
-                            ),
-                        ]),
+                          orderNumber,
+                          detail('حالة الطلب: تم التسليم', size: 11),
+                          orderDate,
+                          totalPieces,
+                        ],
+                      ),
+                    ),
+                    pw.SizedBox(width: 14),
+                    pw.Expanded(
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+                        children: [
+                          ...customerDetails,
+                          pickupDate,
+                          if (data.order.revenueRecognizedAt != null)
+                            detail(
+                                'تاريخ التسليم: ${dateFormat.format(data.order.revenueRecognizedAt!)}'),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                pw.SizedBox(height: 6),
+                itemsTable,
+                pw.SizedBox(height: 6),
+                pw.Table(
+                  defaultColumnWidth: const pw.FlexColumnWidth(),
+                  border:
+                      pw.TableBorder.all(color: PdfColors.grey400, width: 0.5),
+                  children: [
+                    pw.TableRow(children: [
+                      amountCell('المتبقي', data.order.remainingAmount),
+                      amountCell('المدفوع', data.order.paidAmount),
+                      amountCell('الخصم', data.order.discountAmount),
+                      amountCell('القيمة الإجمالية', data.order.totalAmount),
+                    ]),
+                  ],
+                ),
+                pw.SizedBox(height: 8),
+                termsBox,
+              ]
+            : [
+                pw.Directionality(
+                  textDirection: pw.TextDirection.rtl,
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+                    children: [
+                      pw.SizedBox(height: 8),
+                      title,
+                      orderNumber,
+                      pw.SizedBox(height: 6),
+                      ...customerDetails,
+                      pw.SizedBox(height: 6),
+                      orderDate,
+                      pickupDate,
+                      totalPieces,
+                      pw.SizedBox(height: 8),
+                      itemsTable,
+                      pw.SizedBox(height: 8),
+                        detail(
+                          'القيمة الإجمالية: ${money.format(data.order.totalAmount)}'),
+                        detail(
+                          'الخصم: ${money.format(data.order.discountAmount)}'),
+                        detail(
+                          'المدفوع مقدمًا: ${money.format(data.order.paidAmount)}'),
+                        detail(
+                          'المتبقي: ${money.format(data.order.remainingAmount)}'),
+                      pw.SizedBox(height: 10),
+                      termsBox,
+                    ],
                   ),
-                ]),
-          ),
-        ],
+                ),
+              ],
       ),
     );
 

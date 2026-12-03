@@ -1,9 +1,56 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync, statSync, mkdirSync, chmodSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, statSync, lstatSync, readlinkSync, mkdirSync, chmodSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { acquireInstanceLock, dataDirectory, protectDirectory, validateLinuxStorageDirectory, SessionStore, gatewayToken } from '../src/storage.mjs';
+
+test('protectDirectory accepts an existing directory and creates a missing directory', context => {
+  const directory = mkdtempSync(join(tmpdir(), 'lumar-wa-protect-test-'));
+  context.after(() => rmSync(directory, { recursive: true, force: true }));
+
+  const existing = join(directory, 'existing');
+  mkdirSync(existing, { mode: 0o700 });
+  protectDirectory(existing);
+  assert.equal(lstatSync(existing).isDirectory(), true);
+
+  const missing = join(directory, 'missing');
+  assert.throws(() => lstatSync(missing), { code: 'ENOENT' });
+  protectDirectory(missing);
+  assert.equal(lstatSync(missing).isDirectory(), true);
+  if (process.platform === 'linux') assert.equal(statSync(missing).mode & 0o777, 0o700);
+});
+
+test('protectDirectory rejects an existing directory link without changing the target', context => {
+  const directory = mkdtempSync(join(tmpdir(), 'lumar-wa-protect-test-'));
+  context.after(() => rmSync(directory, { recursive: true, force: true }));
+
+  const target = join(directory, 'target');
+  mkdirSync(target, { mode: 0o700 });
+  const marker = join(target, 'marker');
+  writeFileSync(marker, 'unchanged');
+  const link = join(directory, 'link');
+  symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir');
+  const linkTarget = readlinkSync(link);
+
+  assert.throws(() => protectDirectory(link), { message: 'UNSAFE_STORAGE_PATH' });
+  assert.equal(readlinkSync(link), linkTarget);
+  assert.equal(readFileSync(marker, 'utf8'), 'unchanged');
+});
+
+test('protectDirectory rejects a dangling directory link without creating its target', context => {
+  const directory = mkdtempSync(join(tmpdir(), 'lumar-wa-protect-test-'));
+  context.after(() => rmSync(directory, { recursive: true, force: true }));
+
+  const target = join(directory, 'missing');
+  const link = join(directory, 'link');
+  symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir');
+  const linkTarget = readlinkSync(link);
+
+  assert.throws(() => protectDirectory(link), { message: 'UNSAFE_STORAGE_PATH' });
+  assert.equal(readlinkSync(link), linkTarget);
+  assert.throws(() => lstatSync(target), { code: 'ENOENT' });
+});
 
 test('Windows ACL protection, token durability and atomic session state survive reconstruction', context => {
   const directory = mkdtempSync(join(tmpdir(), 'lumar-wa-storage-test-'));
@@ -73,10 +120,6 @@ test('Linux storage rejects unsafe permissions, ownership, and symbolic links', 
   if (typeof process.getuid === 'function') {
     assert.throws(() => validateLinuxStorageDirectory(directory, process.getuid() + 1000), /LINUX_STORAGE_OWNERSHIP_INVALID/);
   }
-
-  const link = join(directory, 'linked-state');
-  symlinkSync(join(directory, 'target'), link);
-  assert.throws(() => protectDirectory(link), /UNSAFE_STORAGE_PATH/);
 
   const authDirectory = join(directory, 'auth');
   mkdirSync(authDirectory);

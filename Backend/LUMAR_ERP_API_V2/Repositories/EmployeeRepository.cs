@@ -12,6 +12,14 @@ namespace LUMAR_ERP_API_V2.Repositories;
 
 public sealed class EmployeeRepository(ReadOnlySqlConnectionFactory connections, OperationalSqlConnectionFactory operationalConnections) : IEmployeeRepository
 {
+        internal const string SelfFinancialTransactionsSql = """
+                SELECT EmployeeLedgerEntryId, EntryType, Amount, EffectiveDate, ReferenceNumber, Status
+                FROM dbo.EmployeeLedgerEntries
+                WHERE EmployeeId = @id
+                    AND EntryType IN (N'Advance', N'PieceWorkerDailyExpense', N'SalariedEmployeeDailyExpense')
+                ORDER BY EffectiveDate DESC, EmployeeLedgerEntryId DESC;
+                """;
+
     private static readonly string[] OfficialDepartmentNames =
     [
         "خياط",
@@ -224,6 +232,11 @@ WHERE EmployeeID = @id;";
         "SELECT s.SettlementId, s.DrawId, d.EmployeeCode, s.SettlementDate, s.Amount, s.Notes, s.JournalEntryId FROM dbo.EmployeeDrawSettlements s INNER JOIN dbo.Employee_Draws d ON d.DrawID = s.DrawId INNER JOIN dbo.Employees e ON e.EmployeeCode = d.EmployeeCode WHERE e.EmployeeId = @id ORDER BY s.SettlementDate DESC, s.SettlementId DESC",
         employeeId,
         reader => new PayrollSettlementDto(reader.GetInt32(0), reader.GetInt32(1), reader.NullableString("EmployeeCode"), reader.GetDateTime(3), reader.GetDecimal(4), reader.NullableString("Notes"), reader.NullableInt32("JournalEntryId")),
+        ct);
+    public Task<IReadOnlyList<EmployeeSelfFinancialTransactionDto>> GetSelfFinancialTransactionsAsync(int employeeId, CancellationToken ct) => QueryAsync(
+                SelfFinancialTransactionsSql,
+        employeeId,
+        reader => new EmployeeSelfFinancialTransactionDto(reader.GetInt64(0), reader.GetString(1), reader.GetDecimal(2), DateOnly.FromDateTime(reader.GetDateTime(3)), reader.NullableString("ReferenceNumber"), reader.GetString(5)),
         ct);
     public async Task<EmployeeSelfFinancialSummaryDto?> GetSelfFinancialSummaryAsync(int employeeId, int? periodId, CancellationToken ct)
     {

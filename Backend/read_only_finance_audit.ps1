@@ -54,7 +54,11 @@ function Invoke-ReadOnlySql {
             $row = [ordered]@{}
             for ($i = 0; $i -lt $reader.FieldCount; $i++) {
                 $fieldName = $reader.GetName($i)
-                $fieldValue = $reader.IsDBNull($i) ? $null : $reader.GetValue($i)
+                if ($reader.IsDBNull($i)) {
+                    $fieldValue = $null
+                } else {
+                    $fieldValue = $reader.GetValue($i)
+                }
                 $row[$fieldName] = $fieldValue
             }
             $rows.Add([pscustomobject]$row)

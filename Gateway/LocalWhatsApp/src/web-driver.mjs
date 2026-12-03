@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { lstatSync, mkdirSync, chmodSync } from 'node:fs';
+import { accessSync, constants, lstatSync, mkdirSync, chmodSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import whatsapp from 'whatsapp-web.js';
 
@@ -8,15 +8,23 @@ const { Client, LocalAuth, MessageMedia } = whatsapp;
 export function resolveLinuxChromiumExecutable() {
   if (process.platform !== 'linux') return undefined;
   const configured = process.env.LUMAR_LOCAL_CHROMIUM_EXECUTABLE_PATH;
-  if (!configured) return undefined;
-  if (!isAbsolute(configured)) throw new Error('Configured Chromium path is invalid.');
+  if (configured === undefined) return undefined;
+  const invalidPath = new Error('Configured Chromium path is invalid.');
+  if (!isAbsolute(configured)) throw invalidPath;
 
   const executable = resolve(configured);
-  let info;
-  try { info = lstatSync(executable); }
-  catch { throw new Error('Configured Chromium path is invalid.'); }
-  if (info.isSymbolicLink() || !info.isFile()) throw new Error('Configured Chromium path is invalid.');
-  if ((info.mode & 0o111) === 0) throw new Error('Configured Chromium path is invalid.');
+  try {
+    let entry = '/';
+    for (const segment of executable.split('/')) {
+      entry = join(entry, segment);
+      const info = lstatSync(entry);
+      const expectedType = entry === executable ? info.isFile() : info.isDirectory();
+      if (!expectedType || info.uid !== 0 || (info.mode & 0o022) !== 0) throw invalidPath;
+    }
+    accessSync(executable, constants.R_OK | constants.X_OK);
+  } catch {
+    throw invalidPath;
+  }
   return executable;
 }
 

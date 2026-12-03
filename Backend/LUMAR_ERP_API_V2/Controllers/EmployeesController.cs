@@ -359,6 +359,19 @@ public sealed class EmployeesController(IEmployeeService employees, IAuthenticat
         return summary is null ? NotFound() : Ok(summary);
     }
 
+    [HttpGet("me/financial-transactions")]
+    [ProducesResponseType(typeof(IReadOnlyList<EmployeeSelfFinancialTransactionDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
+    public async Task<ActionResult<IReadOnlyList<EmployeeSelfFinancialTransactionDto>>> GetCurrentEmployeeFinancialTransactions(CancellationToken ct)
+    {
+        var currentEmployeeId = await GetCurrentEmployeeIdOrErrorAsync(ct);
+        if (currentEmployeeId.Error is not null) return currentEmployeeId.Error;
+
+        return Ok(await employees.GetSelfFinancialTransactionsAsync(currentEmployeeId.Value!.Value, ct));
+    }
+
     [HttpGet("me/monthly-statement")]
     public async Task<ActionResult<EmployeeSelfMonthlyStatementDto>> GetCurrentEmployeeMonthlyStatement([FromQuery] int periodId, CancellationToken ct)
     {

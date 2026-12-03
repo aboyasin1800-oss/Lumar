@@ -334,10 +334,10 @@ public sealed class CustomerIdentityIntegrationTests
         Assert.Equal(original, await ReadIdentityAsync(created.CustomerId));
         Assert.Contains(await customers.SearchAsync(created.CustomerCode, Token), customer => customer.CustomerId == created.CustomerId);
         await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync();
+        await connection.OpenAsync(Token);
         await using var command = new SqlCommand("SELECT TOP(1) CustomerID, CustomerCode FROM dbo.Customers WHERE CustomerCode LIKE N'C[0-9]%' ORDER BY CustomerID", connection);
-        await using var reader = await command.ExecuteReaderAsync();
-        Assert.True(await reader.ReadAsync());
+        await using var reader = await command.ExecuteReaderAsync(Token);
+        Assert.True(await reader.ReadAsync(Token));
         var oldId = reader.GetInt32(0);
         var oldCode = reader.GetString(1);
         Assert.Contains(await customers.SearchAsync(oldCode, Token), customer => customer.CustomerId == oldId);
@@ -352,14 +352,14 @@ public sealed class CustomerIdentityIntegrationTests
         var second = await CreateReferralAsync();
         var before = await ReadIdentityAsync(second.CustomerId);
         await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync();
-        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        await connection.OpenAsync(Token);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(Token);
         await using var command = new SqlCommand($"UPDATE dbo.Customers SET [{column}]=(SELECT [{column}] FROM dbo.Customers WHERE CustomerID=@first) WHERE CustomerID=@second", connection, transaction);
         command.Parameters.AddWithValue("@first", first.CustomerId);
         command.Parameters.AddWithValue("@second", second.CustomerId);
-        var error = await Assert.ThrowsAsync<SqlException>(() => command.ExecuteNonQueryAsync());
+        var error = await Assert.ThrowsAsync<SqlException>(() => command.ExecuteNonQueryAsync(Token));
         Assert.Contains(error.Number, new[] { 2601, 2627 });
-        await transaction.RollbackAsync();
+        await transaction.RollbackAsync(Token);
         Assert.Equal(before, await ReadIdentityAsync(second.CustomerId));
     }
 
@@ -369,13 +369,13 @@ public sealed class CustomerIdentityIntegrationTests
         var parent = await CreateReferralAsync();
         var before = await CountAsync("SELECT TotalReferrals FROM dbo.ReferralAccounts WHERE CustomerId=@id", parent.CustomerId);
         await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync();
-        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable);
+        await connection.OpenAsync(Token);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable, Token);
         var created = await customers.CreateWithReferralInTransactionAsync(connection, transaction, new CreateCustomerWithReferralDto
         {
             CustomerName = Name("Rollback"), PhoneNumber = Phone(), ReferrerCustomerId = parent.CustomerId, RelationshipType = "Family"
         }, Token);
-        await transaction.RollbackAsync();
+        await transaction.RollbackAsync(Token);
         Assert.Null(await customers.GetByIdAsync(created.CustomerId, Token));
         Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM dbo.ReferralAccounts WHERE CustomerId=@id", created.CustomerId));
         Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM dbo.ReferralTransactions WHERE ReferredCustomerId=@id", created.CustomerId));
@@ -399,21 +399,21 @@ public sealed class CustomerIdentityIntegrationTests
     private async Task<(Guid Uid, string Code)> ReadIdentityAsync(int customerId)
     {
         await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync();
+        await connection.OpenAsync(Token);
         await using var command = new SqlCommand("SELECT GlobalCustomerUid, CustomerCode FROM dbo.Customers WHERE CustomerID=@id", connection);
         command.Parameters.AddWithValue("@id", customerId);
-        await using var reader = await command.ExecuteReaderAsync();
-        Assert.True(await reader.ReadAsync());
+        await using var reader = await command.ExecuteReaderAsync(Token);
+        Assert.True(await reader.ReadAsync(Token));
         return (reader.GetGuid(0), reader.GetString(1));
     }
 
     private async Task<int> CountAsync(string sql, int customerId)
     {
         await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync();
+        await connection.OpenAsync(Token);
         await using var command = new SqlCommand(sql, connection);
         command.Parameters.AddWithValue("@id", customerId);
-        return Convert.ToInt32(await command.ExecuteScalarAsync());
+        return Convert.ToInt32(await command.ExecuteScalarAsync(Token));
     }
 
     private async Task<int> CountByValueAsync(string sql, string value)

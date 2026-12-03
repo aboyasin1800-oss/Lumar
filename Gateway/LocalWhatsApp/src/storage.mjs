@@ -82,6 +82,7 @@ export function protectDirectory(directory) {
     const uid = process.geteuid?.();
     if (typeof uid === 'number' && uid === 0) throw new Error('LINUX_GATEWAY_ROOT_FORBIDDEN');
   }
+  if (lstatIfExists(directory)?.isSymbolicLink()) throw new Error('UNSAFE_STORAGE_PATH');
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   if (lstatSync(directory).isSymbolicLink()) throw new Error('UNSAFE_STORAGE_PATH');
 

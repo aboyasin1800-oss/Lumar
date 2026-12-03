@@ -2,12 +2,14 @@ using System.Reflection;
 using System.Text.Json;
 using LUMAR_ERP_API_V2.Repositories;
 using LUMAR_ERP_API_V2.Utilities;
+using Microsoft.Data.SqlClient;
 using Xunit;
 
 namespace LUMAR_ERP_API_V2.Tests;
 
-public class ProductionTrackingEngineTests : IDisposable
+public sealed class ProductionTrackingEngineTests : IDisposable
 {
+    private const string UnavailableDatabaseConnectionString = "UnavailableTestDatabase=true;";
     private readonly string? originalConnectionString = Environment.GetEnvironmentVariable("Lumar__ConnectionString");
 
     public void Dispose() => Environment.SetEnvironmentVariable("Lumar__ConnectionString", originalConnectionString);
@@ -15,7 +17,11 @@ public class ProductionTrackingEngineTests : IDisposable
     [Fact]
     public void ShouldNotUseDefaultRoutesWhenDatabaseConfigurationIsUnavailable()
     {
-        Environment.SetEnvironmentVariable("Lumar__ConnectionString", "Data Source=127.0.0.1,1;Initial Catalog=InvalidDb;User Id=invalid;Password=invalid;TrustServerCertificate=True;");
+        Assert.Throws<ArgumentException>(() =>
+        {
+            using var connection = new SqlConnection(UnavailableDatabaseConnectionString);
+        });
+        Environment.SetEnvironmentVariable("Lumar__ConnectionString", UnavailableDatabaseConnectionString);
 
         Assert.Empty(ProductionTrackingEngine.GetRoute(4));
         Assert.Empty(ProductionTrackingEngine.GetRoute("SHIRT"));
@@ -24,7 +30,7 @@ public class ProductionTrackingEngineTests : IDisposable
     [Fact]
     public void ShouldResolveOfficialProductTypeIdentityForArabicAndCodeValues()
     {
-        Environment.SetEnvironmentVariable("Lumar__ConnectionString", "Data Source=127.0.0.1,1;Initial Catalog=InvalidDb;User Id=invalid;Password=invalid;TrustServerCertificate=True;");
+        Environment.SetEnvironmentVariable("Lumar__ConnectionString", UnavailableDatabaseConnectionString);
 
         Assert.Equal("4", ProductionTrackingEngine.ResolveRouteKey("4"));
         Assert.Equal("7", ProductionTrackingEngine.ResolveRouteKey("7"));
@@ -35,7 +41,7 @@ public class ProductionTrackingEngineTests : IDisposable
     [Fact]
     public void ShouldResolvePrintingAsNextStageForNewPiece()
     {
-        Environment.SetEnvironmentVariable("Lumar__ConnectionString", "Data Source=127.0.0.1,1;Initial Catalog=InvalidDb;User Id=invalid;Password=invalid;TrustServerCertificate=True;");
+        Environment.SetEnvironmentVariable("Lumar__ConnectionString", UnavailableDatabaseConnectionString);
 
         var nextStage = ProductionTrackingEngine.GetNextStage("SHIRT", "New");
         var validation = ProductionTrackingEngine.ValidateTransition("SHIRT", "New", "Printing");
@@ -88,7 +94,7 @@ public class ProductionTrackingEngineTests : IDisposable
         var result = method.Invoke(null, [document.RootElement]);
         Assert.NotNull(result);
 
-        var productTypeId = (int)result!.GetType().GetProperty("ProductTypeId")!.GetValue(result)!;
+        var productTypeId = (int)result.GetType().GetProperty("ProductTypeId")!.GetValue(result)!;
         var stages = (System.Collections.Generic.IReadOnlyList<string>)result.GetType().GetProperty("Stages")!.GetValue(result)!;
 
         Assert.Equal(4, productTypeId);
@@ -113,7 +119,7 @@ public class ProductionTrackingEngineTests : IDisposable
         var result = method.Invoke(null, [document.RootElement]);
         Assert.NotNull(result);
 
-        var productTypeId = (int)result!.GetType().GetProperty("ProductTypeId")!.GetValue(result)!;
+        var productTypeId = (int)result.GetType().GetProperty("ProductTypeId")!.GetValue(result)!;
         var stages = (System.Collections.Generic.IReadOnlyList<string>)result.GetType().GetProperty("Stages")!.GetValue(result)!;
 
         Assert.Equal(4, productTypeId);
@@ -136,7 +142,7 @@ public class ProductionTrackingEngineTests : IDisposable
         var result = method.Invoke(null, [document.RootElement]);
         Assert.NotNull(result);
 
-        var productTypeId = (int)result!.GetType().GetProperty("ProductTypeId")!.GetValue(result)!;
+        var productTypeId = (int)result.GetType().GetProperty("ProductTypeId")!.GetValue(result)!;
         var stages = (System.Collections.Generic.IReadOnlyList<string>)result.GetType().GetProperty("Stages")!.GetValue(result)!;
 
         Assert.Equal(0, productTypeId);
@@ -162,7 +168,7 @@ public class ProductionTrackingEngineTests : IDisposable
     [Fact]
     public void ShouldRejectSkippingFabricPrep()
     {
-        Environment.SetEnvironmentVariable("Lumar__ConnectionString", "Data Source=127.0.0.1,1;Initial Catalog=InvalidDb;User Id=invalid;Password=invalid;TrustServerCertificate=True;");
+        Environment.SetEnvironmentVariable("Lumar__ConnectionString", UnavailableDatabaseConnectionString);
 
         var validation = ProductionTrackingEngine.ValidateTransition("4", "New", "Cutting");
 
@@ -173,7 +179,7 @@ public class ProductionTrackingEngineTests : IDisposable
     [Fact]
     public void ShouldAllowButtonsForConfiguredButtonTypesOnly()
     {
-        Environment.SetEnvironmentVariable("Lumar__ConnectionString", "Data Source=127.0.0.1,1;Initial Catalog=InvalidDb;User Id=invalid;Password=invalid;TrustServerCertificate=True;");
+        Environment.SetEnvironmentVariable("Lumar__ConnectionString", UnavailableDatabaseConnectionString);
 
         Assert.Empty(ProductionTrackingEngine.GetRoute("SHIRT"));
         Assert.Empty(ProductionTrackingEngine.GetRoute("PANTS"));
@@ -188,6 +194,8 @@ public class ProductionTrackingEngineTests : IDisposable
     [Fact]
     public void ShouldRejectDuplicateOrRepeatedStage()
     {
+        Environment.SetEnvironmentVariable("Lumar__ConnectionString", UnavailableDatabaseConnectionString);
+
         var duplicate = ProductionTrackingEngine.ValidateTransition("PANTS", "Printing", "Printing");
         var skip = ProductionTrackingEngine.ValidateTransition("PANTS", "Printing", "Cutting");
 

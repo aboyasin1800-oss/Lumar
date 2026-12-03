@@ -2437,7 +2437,7 @@ class _MeasurementCardPdfGenerator {
             pw.SizedBox(width: layout.sectionSpacing),
             pw.Expanded(
               child: pw.Text(
-                  'اللنوع : ${piece.fabricType.isNotEmpty ? piece.fabricType : 'غير محدد'}',
+                  'النوع : ${piece.fabricType.isNotEmpty ? piece.fabricType : 'غير محدد'}',
                   textAlign: pw.TextAlign.right,
                   textDirection: pw.TextDirection.rtl,
                   style: pw.TextStyle(
@@ -3697,7 +3697,17 @@ class _OrderPieceDetail {
     final rawTracking = (json['trackingCode'] ?? '').toString();
     final statusValue =
         (json['pieceStatus'] ?? json['status'] ?? '').toString();
-    final fabricCode = DocumentPrintSupport.firstAvailableString([
+
+    String readFabricText(Iterable<Object?> values) {
+      return DocumentPrintSupport.firstAvailableString(values.where((value) {
+        if (value is num) return true;
+        if (value is! String) return false;
+        final text = value.trimLeft();
+        return !text.startsWith('{') && !text.startsWith('[');
+      }));
+    }
+
+    final fabricCode = readFabricText([
       json['fabricCode'],
       json['FabricCode'],
       json['fabric_code'],
@@ -3705,7 +3715,7 @@ class _OrderPieceDetail {
       measurementMap['fabricCode'],
       measurementMap['FabricCode'],
     ]);
-    final fabricType = DocumentPrintSupport.firstAvailableString([
+    final fabricType = readFabricText([
       json['fabricType'],
       json['FabricType'],
       json['fabric_type'],
@@ -3713,7 +3723,7 @@ class _OrderPieceDetail {
       measurementMap['fabricType'],
       measurementMap['FabricType'],
     ]);
-    final fabricColor = DocumentPrintSupport.firstAvailableString([
+    final fabricColor = readFabricText([
       json['fabricColor'],
       json['FabricColor'],
       json['fabric_color'],
@@ -3721,17 +3731,15 @@ class _OrderPieceDetail {
       measurementMap['fabricColor'],
       measurementMap['FabricColor'],
     ]);
-    final catalogNumber = DocumentPrintSupport.firstAvailableString([
+    final catalogNumber = readFabricText([
       json['catalogNumber'],
       json['CatalogNumber'],
       json['catalog_number'],
       json['Catalog_Number'],
       measurementMap['catalogNumber'],
       measurementMap['CatalogNumber'],
-      measurementMap['barcode'],
-      measurementMap['Barcode'],
-      json['barcode'],
-      json['Barcode'],
+      measurementMap['catalog_number'],
+      measurementMap['Catalog_Number'],
     ]);
     final consumptionRaw = DocumentPrintSupport.firstAvailableString([
       json['consumption'],
@@ -3747,7 +3755,7 @@ class _OrderPieceDetail {
       measurementMap['AvailableInches'],
     ]);
     final consumption = double.tryParse(consumptionRaw) ?? 0;
-    final consumptionUnit = DocumentPrintSupport.firstAvailableString([
+    final consumptionUnit = readFabricText([
       json['consumptionUnit'],
       json['ConsumptionUnit'],
       measurementMap['_consumptionUnit'],
@@ -3783,7 +3791,8 @@ class _OrderPieceDetail {
       measurementMap['specialRequest'],
       measurementMap['SpecialRequest'],
     ]);
-    final sanitizedMeasurements = extractRealPieceMeasurements(measurementMap);
+    final sanitizedMeasurements = extractRealPieceMeasurements(measurementMap)
+      ..removeWhere((key, _) => key.toLowerCase() == 'catalog_number');
 
     return _OrderPieceDetail(
       pieceId: (json['pieceId'] as int?) ?? 0,

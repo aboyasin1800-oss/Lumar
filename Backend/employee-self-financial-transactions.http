@@ -1,0 +1,10 @@
+@baseUrl = http://127.0.0.1:5093
+
+### Own advances and daily expenses with an existing employee session
+GET {{baseUrl}}/employees/me/financial-transactions
+Authorization: Bearer {{$processEnv LUMAR_EMPLOYEE_TEST_BEARER}}
+Accept: application/json
+
+### No session: expect 401, not an empty transaction list
+GET {{baseUrl}}/employees/me/financial-transactions
+Accept: application/json

@@ -230,7 +230,7 @@ void main() {
         lessThan(DocumentPrintSupport.measurementCardPortrait.height));
   });
 
-  test('full and no-request cards render equally in single and bulk PDFs',
+  test('single and bulk measurement cards render only official catalog values',
       () async {
     const header = DocumentPrintHeader(
       useImage: false,
@@ -286,6 +286,85 @@ void main() {
     expect(bulkPlainFirst, hasLength(2));
     expect(bulkFullFirst.first == fullPage, isTrue, reason: 'Full card differs.');
     expect(bulkPlainFirst.first == plainPage, isTrue, reason: 'No-request card differs.');
+
+    const rawBarcode = '{"snapshot":"NOT-A-CATALOG"}';
+    final snapshot = <String, dynamic>{
+      ...full['measurementSnapshot'] as Map<String, dynamic>,
+      'Barcode': rawBarcode,
+    };
+    final barcodeOnly = {
+      ...full,
+      'barcode': rawBarcode,
+      'measurementSnapshot': snapshot,
+    }..remove('catalogNumber');
+    final emptyCatalogPage = (await pages([
+      {...barcodeOnly, 'catalogNumber': 'غير محدد'},
+    ], false)).single;
+    final catalogCard = {...barcodeOnly, 'CatalogNumber': 'CAT-0001'};
+    final catalogPage = (await pages([catalogCard], false)).single;
+    expect(catalogPage, isNot(emptyCatalogPage));
+    expect(
+        (await pages([
+          {...barcodeOnly, 'catalogNumber': 'CAT-0001'},
+        ], false))
+            .single,
+        catalogPage);
+    expect(
+        (await pages([
+          {
+            ...barcodeOnly,
+            'measurementSnapshot':
+                jsonEncode({...snapshot, 'Catalog_Number': 'CAT-0001'}),
+          },
+        ], false))
+            .single,
+        catalogPage);
+
+    expect((await pages([barcodeOnly], false)).single, emptyCatalogPage);
+    expect((await pages([barcodeOnly, catalogCard], true)).first,
+        emptyCatalogPage);
+    expect((await pages([catalogCard, barcodeOnly], true)).first, catalogPage);
+    expect(
+        (await pages([
+          {
+            ...barcodeOnly,
+            'CatalogNumber': {'metadata': rawBarcode},
+            'measurementSnapshot': {...snapshot, 'catalogNumber': rawBarcode},
+          },
+        ], false))
+            .single,
+        emptyCatalogPage);
+
+    Iterable<String?> rectangles(String page) =>
+        RegExp(r'(?:-?[\d.]+\s+){4}re\b')
+            .allMatches(page)
+            .map((match) => match[0]);
+
+    for (final (field, value) in [
+      ('trackingCode', 'TRK-4232'),
+      ('barcode', 'PRINT-4231'),
+    ]) {
+      final changedPage = (await pages([
+        {...catalogCard, field: value},
+      ], false)).single;
+      expect(rectangles(changedPage), isNot(rectangles(catalogPage)),
+          reason: '$field must change the drawn code, not just text.');
+    }
+    for (final (field, value) in [
+      ('fabricCode', 'FA0002-ALT'),
+      ('fabricType', 'قماش كتان'),
+      ('fabricColor', 'أحمر غامق'),
+      ('consumption', 31.25),
+      ('measurementSnapshot', {...snapshot, 'الطول': 59.25}),
+    ]) {
+      expect(
+          (await pages([
+            {...catalogCard, field: value},
+          ], false))
+              .single,
+          isNot(catalogPage),
+          reason: '$field must still be rendered.');
+    }
   });
 
   test('requests section remains active when request values exist', () {

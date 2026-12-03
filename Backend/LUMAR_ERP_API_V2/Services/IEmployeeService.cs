@@ -19,6 +19,7 @@ public interface IEmployeeService
     Task<IReadOnlyList<EmployeeDrawDto>> GetSelfDrawsAsync(int employeeId, CancellationToken ct);
     Task<IReadOnlyList<PayrollSettlementDto>> GetSelfSettlementsAsync(int employeeId, CancellationToken ct);
     Task<EmployeeSelfFinancialSummaryDto?> GetSelfFinancialSummaryAsync(int employeeId, int? periodId, CancellationToken ct);
+    Task<IReadOnlyList<EmployeeSelfFinancialTransactionDto>> GetSelfFinancialTransactionsAsync(int employeeId, CancellationToken ct);
     Task<EmployeeSelfMonthlyStatementDto?> GetSelfMonthlyStatementAsync(int employeeId, int periodId, CancellationToken ct);
     Task<IReadOnlyList<EmployeeDocumentDto>> GetDocumentsAsync(int id, CancellationToken ct);
     Task<IReadOnlyList<EmployeeWorkflowDto>> GetWorkflowAsync(string code, CancellationToken ct);

@@ -20,6 +20,7 @@ public sealed class EmployeeService(IEmployeeRepository repository) : IEmployeeS
     public Task<IReadOnlyList<EmployeeDrawDto>> GetSelfDrawsAsync(int employeeId, CancellationToken ct) => repository.GetSelfDrawsAsync(employeeId, ct);
     public Task<IReadOnlyList<PayrollSettlementDto>> GetSelfSettlementsAsync(int employeeId, CancellationToken ct) => repository.GetSelfSettlementsAsync(employeeId, ct);
     public Task<EmployeeSelfFinancialSummaryDto?> GetSelfFinancialSummaryAsync(int employeeId, int? periodId, CancellationToken ct) => repository.GetSelfFinancialSummaryAsync(employeeId, periodId, ct);
+    public Task<IReadOnlyList<EmployeeSelfFinancialTransactionDto>> GetSelfFinancialTransactionsAsync(int employeeId, CancellationToken ct) => repository.GetSelfFinancialTransactionsAsync(employeeId, ct);
     public Task<EmployeeSelfMonthlyStatementDto?> GetSelfMonthlyStatementAsync(int employeeId, int periodId, CancellationToken ct) => repository.GetSelfMonthlyStatementAsync(employeeId, periodId, ct);
     public Task<IReadOnlyList<EmployeeDocumentDto>> GetDocumentsAsync(int id, CancellationToken ct) => repository.GetDocumentsAsync(id, ct);
     public Task<IReadOnlyList<EmployeeWorkflowDto>> GetWorkflowAsync(string code, CancellationToken ct) => repository.GetWorkflowAsync(code, ct);
