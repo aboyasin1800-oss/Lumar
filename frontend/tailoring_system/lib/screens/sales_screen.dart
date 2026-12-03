@@ -201,6 +201,25 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     bool get _saveBlocked => _isInitialLoading || _savingOrder ||
       _verifyingCreate ||
       (saveState == SalesSaveState.pendingVerification && !_createRetryAvailable);
+  int? _firstUnpricedActivePieceIndex() {
+    for (var index = 0; index < piecesCount; index++) {
+      if (_pieceIdsByIndex[index] != null) continue;
+      final isActive = _activePieceIndices.contains(index) ||
+          pieceTypes[index].trim().isNotEmpty ||
+          fabricCodeControllers[index].text.trim().isNotEmpty;
+      if (isActive && _pricingQuotes[index]?.isReady != true) {
+        return index;
+      }
+    }
+    return null;
+  }
+  bool get _hasUnpricedActivePiece => _firstUnpricedActivePieceIndex() != null;
+  bool get _saveOrderButtonBlocked =>
+      _saveBlocked ||
+      (!_isTailoringEdit &&
+          _pendingCreatePayload == null &&
+          saveState == SalesSaveState.draft &&
+          _hasUnpricedActivePiece);
   bool get _draftEditable =>
       (!_isInitialLoading && _pendingCreatePayload == null &&
         (saveState == SalesSaveState.draft || saveState == SalesSaveState.createRejected)) ||
@@ -1017,7 +1036,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   }
 
   Future<bool> _confirmAndSaveOrder() async {
-    if (_saveBlocked || _saveConfirmationOpen) return false;
+    if (_saveOrderButtonBlocked || _saveConfirmationOpen) return false;
     _saveConfirmationOpen = true;
     try {
       final confirmed = await showDialog<bool>(
@@ -1525,26 +1544,36 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   }
 
   void _recalculateOrderTotal() {
-    final total = _pricingQuotes.fold<double>(
-      0,
-      (sum, quote) =>
-          sum + (quote?.isReady == true ? quote!.finalPriceTotal : 0),
-    );
+    var hasUnpricedActive = false;
+    var total = 0.0;
     var profit = 0.0;
     for (var index = 0; index < _pricingQuotes.length; index++) {
       final quote = _pricingQuotes[index];
-      final quantity = int.tryParse(quantityControllers[index].text.trim()) ?? 0;
-      if (quote?.isReady == true && quantity > 0) {
-        profit += (quote!.pieceProfitValuePerPiece +
-                quote.globalProfitValuePerPiece) *
-            quantity;
+      final isActive = _pieceIdsByIndex[index] == null &&
+          (_activePieceIndices.contains(index) ||
+              pieceTypes[index].trim().isNotEmpty ||
+              fabricCodeControllers[index].text.trim().isNotEmpty);
+      if (quote?.isReady == true) {
+        total += quote!.finalPriceTotal;
+        final quantity =
+            int.tryParse(quantityControllers[index].text.trim()) ?? 0;
+        if (quantity > 0) {
+          profit += (quote.pieceProfitValuePerPiece +
+                  quote.globalProfitValuePerPiece) *
+              quantity;
+        }
+      } else if (isActive) {
+        hasUnpricedActive = true;
       }
     }
-    totalAmountController.text = total.toStringAsFixed(2);
+    totalAmountController.text =
+        hasUnpricedActive ? '0.00' : total.toStringAsFixed(2);
     totalAmount = totalAmountController.text;
-    profitAmountController.text = profit.toStringAsFixed(2);
+    profitAmountController.text =
+        hasUnpricedActive ? '0.00' : profit.toStringAsFixed(2);
     profitAmount = profitAmountController.text;
     _updateRemainingAmount('');
+    if (mounted) setState(() {});
   }
 
   void _invalidatePricing(int pieceIndex) {
@@ -1588,36 +1617,41 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     const unavailable = 'تعذر الاتصال بمحرك التسعير المركزي.';
     _SalesPricingQuote quote;
     try {
-      final officialMeasurements =
-          await _measurementsForPricingQuote(pieceIndex, productTypeId);
+      final resolved =
+          await _resolveMeasurementsForPricingQuote(pieceIndex, productTypeId);
       if (!isCurrent()) return;
-      final response = await http.post(
-        Uri.parse('$_baseUrl/pricing-engine/calculate?tailoring=true'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'productTypeId': productTypeId,
-          'fabricCode': fabricCode,
-          'consumption': totalConsumption,
-          'consumptionUnit': unit,
-          'quantity': quantity,
-          'officialMeasurements': officialMeasurements,
-          'pieceProfitPercentage': 0,
-          'globalProfitPercentage': 0,
-        }),
-      );
-      if (!isCurrent()) return;
-      final decoded = response.body.isEmpty ? null : jsonDecode(response.body);
-      if (response.statusCode >= 200 &&
-          response.statusCode < 300 &&
-          decoded is Map<String, dynamic>) {
-        quote = _SalesPricingQuote.fromJson(decoded, officialMeasurements);
+      if (resolved.blockingReason != null) {
+        quote = _SalesPricingQuote.notReady(resolved.blockingReason!);
       } else {
-        final message = decoded is Map ? decoded['message'] : null;
-        quote = _SalesPricingQuote.notReady(
-          message is String && message.trim().isNotEmpty
-              ? message
-              : unavailable,
+        final officialMeasurements = resolved.officialMeasurements;
+        final response = await http.post(
+          Uri.parse('$_baseUrl/pricing-engine/calculate?tailoring=true'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'productTypeId': productTypeId,
+            'fabricCode': fabricCode,
+            'consumption': totalConsumption,
+            'consumptionUnit': unit,
+            'quantity': quantity,
+            'officialMeasurements': officialMeasurements,
+            'pieceProfitPercentage': 0,
+            'globalProfitPercentage': 0,
+          }),
         );
+        if (!isCurrent()) return;
+        final decoded = response.body.isEmpty ? null : jsonDecode(response.body);
+        if (response.statusCode >= 200 &&
+            response.statusCode < 300 &&
+            decoded is Map<String, dynamic>) {
+          quote = _SalesPricingQuote.fromJson(decoded, officialMeasurements);
+        } else {
+          final message = decoded is Map ? decoded['message'] : null;
+          quote = _SalesPricingQuote.notReady(
+            message is String && message.trim().isNotEmpty
+                ? message
+                : unavailable,
+          );
+        }
       }
     } catch (_) {
       quote = _SalesPricingQuote.notReady(unavailable);
@@ -1644,7 +1678,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     for (final entry in values.entries) {
       if (!entry.key.startsWith(_pricingFieldPrefix)) continue;
       final id = int.tryParse(entry.key.substring(_pricingFieldPrefix.length));
-      final value = num.tryParse(entry.value);
+      final value = num.tryParse(entry.value.replaceAll(',', '.'));
       if (id != null && id > 0 && value != null && value.isFinite && value >= 0) {
         results.add({'measurementFieldId': id, 'value': value});
       }
@@ -1652,7 +1686,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     return results;
   }
 
-  Future<List<Map<String, dynamic>>> _requiredPricingFields(
+  Future<List<Map<String, dynamic>>?> _requiredPricingFields(
       int productTypeId) async {
     try {
       final response = await http.get(Uri.parse(
@@ -1662,41 +1696,103 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         if (body is List) return body.whereType<Map<String, dynamic>>().toList();
       }
     } catch (_) {
-      return const [];
+      return null;
     }
-    return const [];
+    return null;
   }
 
-  Future<List<Map<String, num>>> _measurementsForPricingQuote(
-      int index, int productTypeId) async {
-    final official = _officialPricingMeasurements(index);
-    if (_pieceIdsByIndex[index] != null) return official;
-    final values = measurementValuesByType[_pieceMeasurementKey(index)];
-    if (values == null || values.isEmpty) return official;
+  Future<({List<Map<String, num>> officialMeasurements, String? blockingReason})>
+      _resolveMeasurementsForPricingQuote(int index, int productTypeId) async {
+    if (_pieceIdsByIndex[index] != null) {
+      return (
+        officialMeasurements: _officialPricingMeasurements(index),
+        blockingReason: null,
+      );
+    }
+    final values =
+        measurementValuesByType[_pieceMeasurementKey(index)] ?? const {};
     final required = await _requiredPricingFields(productTypeId);
-    if (required.isEmpty) return official;
+    if (required == null) {
+      return (
+        officialMeasurements: const <Map<String, num>>[],
+        blockingReason: 'تعذر تحميل حقول القياسات الرسمية للتسعير.',
+      );
+    }
+    if (required.isEmpty) {
+      return (
+        officialMeasurements: const <Map<String, num>>[],
+        blockingReason: null,
+      );
+    }
+    final requiredIds = {
+      for (final field in required)
+        if ((field['measurementFieldId'] as num?)?.toInt() case final id?
+            when id > 0)
+          id,
+    };
     final catalog = (await _referenceCache.load())
         .measurementFields
-        .where((field) => field.productTypeId == productTypeId);
-    for (final field in required) {
-      final id = field['measurementFieldId'];
-      if (id is! int || id <= 0 || values.containsKey('$_pricingFieldPrefix$id')) {
-        continue;
-      }
-      final matches = catalog.where((candidate) =>
-          candidate.measurementFieldId == id &&
-          candidate.measurementProfileId == field['measurementProfileId']);
-      if (matches.length != 1) continue;
-      final label = matches.single.nameAr;
-      if (catalog.where((candidate) => candidate.nameAr == label).length != 1) {
-        continue;
-      }
-      final value = num.tryParse(values[label]?.replaceAll(',', '.') ?? '');
-      if (value != null && value.isFinite && value >= 0) {
-        official.add({'measurementFieldId': id, 'value': value});
+        .where((field) => field.productTypeId == productTypeId)
+        .toList();
+    final activeCatalog = catalog.where((field) => field.isRequired).toList();
+    final results = <Map<String, num>>[];
+    final boundIds = <int>{};
+    for (final entry in values.entries) {
+      if (!entry.key.startsWith(_pricingFieldPrefix)) continue;
+      final id = int.tryParse(entry.key.substring(_pricingFieldPrefix.length));
+      final value = num.tryParse(entry.value.replaceAll(',', '.'));
+      if (id != null &&
+          requiredIds.contains(id) &&
+          value != null &&
+          value.isFinite &&
+          value >= 0) {
+        results.add({'measurementFieldId': id, 'value': value});
+        boundIds.add(id);
       }
     }
-    return official;
+    for (final field in required) {
+      final id = (field['measurementFieldId'] as num?)?.toInt();
+      if (id == null || id <= 0 || boundIds.contains(id)) {
+        continue;
+      }
+      final profileId = (field['measurementProfileId'] as num?)?.toInt();
+      final directName = field['nameAr']?.toString().trim() ?? '';
+      final matches = catalog.where((candidate) =>
+          candidate.measurementFieldId == id &&
+          (profileId == null || candidate.measurementProfileId == profileId));
+      final label =
+          matches.length == 1 ? matches.single.nameAr.trim() : directName;
+      if (label.isEmpty) continue;
+      final rawValue = values[label] ??
+          values.entries
+              .where((entry) =>
+                  !entry.key.startsWith(_pricingFieldPrefix) &&
+                  entry.key.trim() == label)
+              .map((entry) => entry.value)
+              .firstOrNull;
+      final parsed = num.tryParse(rawValue?.replaceAll(',', '.') ?? '');
+      final candidates = activeCatalog.isNotEmpty ? activeCatalog : catalog;
+      final isUnambiguous = candidates.isEmpty ||
+          candidates
+                  .where((candidate) => candidate.nameAr.trim() == label)
+                  .length <=
+              1;
+      if (parsed != null && parsed.isFinite && parsed >= 0) {
+        if (isUnambiguous) {
+          values['$_pricingFieldPrefix$id'] =
+              rawValue!.trim().replaceAll(',', '.');
+          results.add({'measurementFieldId': id, 'value': parsed});
+          boundIds.add(id);
+        } else {
+          return (
+            officialMeasurements: results,
+            blockingReason:
+                'القياس الظاهر «$label» غير مربوط بمعرفه الرسمي للتسعير. افتح المقاسات لحفظ القياس الرسمي.',
+          );
+        }
+      }
+    }
+    return (officialMeasurements: results, blockingReason: null);
   }
 
   Future<void> _showSavedReceiptPrompt(int orderId) async {
@@ -2242,7 +2338,13 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       '$productTypeId',
       ...sortedValues.map((entry) => '${entry.key}:${entry.value}'),
     ].join('|');
-    if (_successfulConsumptionInputs[pieceIndex] == requestKey) return;
+    if (_successfulConsumptionInputs[pieceIndex] == requestKey) {
+      if (_pricingQuotes[pieceIndex]?.isReady != true &&
+          fabricCodeControllers[pieceIndex].text.trim().isNotEmpty) {
+        await _schedulePricing(pieceIndex);
+      }
+      return;
+    }
     try {
       final response = await http.post(
         Uri.parse('$_baseUrl/consumption-rules/evaluate'),
@@ -2335,8 +2437,10 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         continue;
       }
       nextFields.putIfAbsent(pieceType, () => <String>[]).add(field.nameAr);
-      nextCodes.putIfAbsent(pieceType, () => <String, String>{})[field.nameAr] =
-          field.code;
+      final byType = nextCodes.putIfAbsent(pieceType, () => <String, String>{});
+      if (field.isRequired || !byType.containsKey(field.nameAr)) {
+        byType[field.nameAr] = field.code;
+      }
     }
     _officialMeasurementFieldsByType
       ..clear()
@@ -3021,7 +3125,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                 borderRadius: BorderRadius.circular(5),
               ),
             ),
-            onPressed: _saveBlocked ? null : _confirmAndSaveOrder,
+            onPressed: _saveOrderButtonBlocked ? null : _confirmAndSaveOrder,
             child: _savingOrder
                 ? Row(
                     mainAxisSize: MainAxisSize.min,
@@ -3573,6 +3677,19 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                 color: Theme.of(context).colorScheme.outlineVariant),
             _customerField(context, 'القيمة الإجمالية', totalAmountController,
                 readOnly: true),
+            if (_hasUnpricedActivePiece &&
+                _pricingQuotes.any((quote) => quote?.isReady == true))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(
+                  'الإجمالي غير مكتمل: توجد قطعة غير مسعرة',
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
             _customerField(context, 'المدفوع مقدماً', paidAmountController,
                 readOnly: _isTailoringEdit, onChanged: _updateRemainingAmount),
             _customerField(context, 'الخصم', discountAmountController,
@@ -3688,6 +3805,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       newPieceIndex = piecesCount - 1;
       _activePieceIndices.add(newPieceIndex);
     });
+    _recalculateOrderTotal();
     _updateCurrentOrderPoints();
     _requestFocusAfterFrame(_pieceFocusNodes[newPieceIndex].pieceType);
     await loadMeasurementPreview(pieceIndex: newPieceIndex);
@@ -3788,7 +3906,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     final productTypeId = _productTypeIdForPiece(pieceIndex);
     final pricingFields = <String, String>{};
     if (productTypeId != null && _pieceIdsByIndex[pieceIndex] == null) {
-      for (final field in await _requiredPricingFields(productTypeId)) {
+      final requiredFields = await _requiredPricingFields(productTypeId);
+      for (final field in requiredFields ?? const <Map<String, dynamic>>[]) {
         final id = field['measurementFieldId'];
         if (id is int && id > 0) {
           pricingFields['$_pricingFieldPrefix$id'] =

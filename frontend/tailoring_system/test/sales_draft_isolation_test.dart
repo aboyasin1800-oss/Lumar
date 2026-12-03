@@ -917,6 +917,220 @@ void main() {
           tester, const ValueKey('sales-field-عدد أيام الاستلام'));
     });
   });
+
+  testWidgets(
+      'legacy Kot and Shirt measurements bind official IDs, guard partial totals, and block unpriced save',
+      (tester) async {
+    final backend = SalesBackend()..useKotAndShirtScenario = true;
+    await withSalesScreen(tester, (state) async {
+      await select(tester, state, 'A');
+      final type0 = find.byKey(const ValueKey('sales-piece-type-0'));
+      await tester.ensureVisible(type0);
+      final menu0 = tester.widget<DropdownMenu<String>>(type0).menuController!;
+      if (!menu0.isOpen) menu0.open();
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(MenuItemButton, 'كوت'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+          find.byKey(const ValueKey('sales-piece-0-fabricCode')), 'FA0001');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+
+      expect(backend.quotes.last['productTypeId'], 3);
+      expect(backend.quotes.last['officialMeasurements'], [
+        {'measurementFieldId': 29, 'value': 18},
+        {'measurementFieldId': 32, 'value': 28},
+      ]);
+      expect(state.totalAmountController.text, '9240.00');
+
+      await tester.ensureVisible(find.byKey(const ValueKey('sales-add-piece')));
+      await tester.tap(find.byKey(const ValueKey('sales-add-piece')));
+      await tester.pumpAndSettle();
+
+      expect(state.totalAmountController.text, '0.00');
+      expect(
+        find.text('الإجمالي غير مكتمل: توجد قطعة غير مسعرة'),
+        findsOneWidget,
+      );
+      final saveButtonBeforeSecondPiece = tester.widget<FilledButton>(
+        find.byKey(const ValueKey('sales-save-order')),
+      );
+      expect(saveButtonBeforeSecondPiece.onPressed, isNull);
+
+      final type1 = find.byKey(const ValueKey('sales-piece-type-1'));
+      await tester.ensureVisible(type1);
+      final menu1 = tester.widget<DropdownMenu<String>>(type1).menuController!;
+      if (!menu1.isOpen) menu1.open();
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(MenuItemButton, 'قميص').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+          find.byKey(const ValueKey('sales-piece-1-fabricCode')), 'FA0003');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+
+      expect(backend.quotes.last['productTypeId'], 4);
+      expect(backend.quotes.last['officialMeasurements'], [
+        {'measurementFieldId': 36, 'value': 18},
+        {'measurementFieldId': 39, 'value': 28},
+      ]);
+      expect(state.totalAmountController.text, '11881.50');
+      expect(
+        find.text('الإجمالي غير مكتمل: توجد قطعة غير مسعرة'),
+        findsNothing,
+      );
+
+      final button0 = find.byKey(const ValueKey('sales-edit-measurements-0'));
+      await tester.ensureVisible(button0);
+      await tester.tap(button0);
+      await tester.pumpAndSettle();
+      final measurementScreen = find.byType(MeasurementEntryScreen);
+      expect(measurementScreen, findsOneWidget);
+      final initialValues = tester
+          .widget<MeasurementEntryScreen>(measurementScreen)
+          .initialValues;
+      Navigator.of(tester.element(measurementScreen)).pop(
+        Map<String, String>.of(initialValues),
+      );
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(state.totalAmountController.text, '11881.50');
+
+      state.measurementValuesByType['piece_0']!.remove('وسع الصدر');
+      state.measurementValuesByType['piece_0']!
+          .remove('_officialPricingField:32');
+      await tester.enterText(
+          find.byKey(const ValueKey('sales-piece-0-fabricCode')), 'FA0003');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+
+      expect(state.totalAmountController.text, '0.00');
+      expect(state.totalAmountController.text, isNot('2641.50'));
+      expect(
+        find.text('الإجمالي غير مكتمل: توجد قطعة غير مسعرة'),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(const ValueKey('sales-save-order')))
+            .onPressed,
+        isNull,
+      );
+      await state.saveOrder();
+      await tester.pumpAndSettle();
+      expect(backend.orders, isEmpty);
+
+      state.measurementValuesByType['piece_0']!['وسع الصدر'] = '28';
+      await tester.enterText(
+          find.byKey(const ValueKey('sales-piece-0-fabricCode')), 'FA0001');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+
+      expect(state.totalAmountController.text, '11881.50');
+      expect(
+        find.text('الإجمالي غير مكتمل: توجد قطعة غير مسعرة'),
+        findsNothing,
+      );
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(const ValueKey('sales-save-order')))
+            .onPressed,
+        isNotNull,
+      );
+    }, backend: backend);
+  });
+
+  testWidgets(
+      'restored session and background catalog refresh reprice without reselecting piece type',
+      (tester) async {
+    final backend = SalesBackend()
+      ..useKotAndShirtScenario = true
+      ..snapshotVersion = 'kot-shirt-v1';
+    FlutterSecureStorage.setMockInitialValues({
+      sessionKey: jsonEncode({
+        'schemaVersion': 2,
+        'number': 1,
+        'customerId': 1,
+        'customerFound': true,
+        'customerName': 'Customer A',
+        'customerCode': 'A',
+        'phone': '111',
+        'referrer': '',
+        'relationship': '',
+        'total': '0.00',
+        'paid': '0.00',
+        'discount': '0.00',
+        'remaining': '0.00',
+        'deliveryDate': '',
+        'pieceTypes': ['كوت', 'قميص'],
+        'quantities': ['1', '1'],
+        'fabricCodes': ['FA0001', 'FA0003'],
+        'fabricTypes': ['اسود هندي', 'ابيض'],
+        'fabricColors': ['أسود', 'سكري'],
+        'catalogNumbers': ['CAT0001', 'CAT0003'],
+        'availableInches': ['100', '100'],
+        'notes1': ['', ''],
+        'notes2': ['', ''],
+        'specialRequests': ['', ''],
+        'measurements': {
+          'piece_0': {
+            'الطول': '18',
+            'الكتف': '13',
+            'اليد': '16',
+            'وسع الصدر': '28',
+            'وسع البطن': '27',
+            'فتحة اليد': '4',
+            'وسع المرفق': '4.5',
+          },
+          'piece_1': {
+            'الطول': '18',
+            'الكتف': '13',
+            'اليد': '15',
+            'وسع الصدر': '28',
+            'وسع البطن': '26',
+            'الرقبة': '11',
+          },
+        },
+      }),
+    });
+
+    await withSalesScreen(tester, (state) async {
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(state.totalAmountController.text, '11881.50');
+      expect(
+        find.text('الإجمالي غير مكتمل: توجد قطعة غير مسعرة'),
+        findsNothing,
+      );
+
+      backend.snapshotVersion = 'kot-shirt-v2';
+      final delayedQuote = Completer<http.Response>();
+      backend.nextQuoteResponse = delayedQuote;
+      late Future<void> stalePricing;
+      await tester.runAsync(() async {
+        stalePricing = state.loadMeasurementPreview(pieceIndex: 0);
+      });
+      await tester.pump(const Duration(milliseconds: 350));
+
+      backend.nextQuoteResponse = null;
+      await tester.enterText(
+          find.byKey(const ValueKey('sales-piece-0-fabricCode')), 'FA0001');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(state.totalAmountController.text, '11881.50');
+
+      await tester.runAsync(() async {
+        delayedQuote.complete(jsonResponse({
+          'isReady': false,
+          'reasons': ['القياس الرسمي المطلوب للمجموعة 2 مفقود أو غير صالح أو مكرر.'],
+        }));
+        await stalePricing;
+      });
+      await tester.pumpAndSettle();
+      expect(state.totalAmountController.text, '11881.50');
+    }, backend: backend);
+  });
 }
 
 const sessionKey = 'lumar_sales_active_session_v1';
@@ -1044,6 +1258,9 @@ class SalesBackend {
   final consumptionRequests = <Map<String, dynamic>>[];
   bool useOfficialPricingField = false;
   bool usePantsPricing = false;
+  bool useKotAndShirtScenario = false;
+  String snapshotVersion = 'test';
+  Completer<http.Response>? nextQuoteResponse;
   bool rejectNextQuote = false;
   Completer<http.Response>? nextMeasurement;
   Completer<http.Response>? nextSearch;
@@ -1182,17 +1399,58 @@ class SalesBackend {
       final delayed = nextMeasurement;
       nextMeasurement = null;
       if (delayed != null) return delayed.future;
+      if (useKotAndShirtScenario) {
+        return jsonResponse([
+          {'pieceType': 'كوت', 'measurementName': 'الطول', 'measurementValue': '18'},
+          {'pieceType': 'كوت', 'measurementName': 'الكتف', 'measurementValue': '13'},
+          {'pieceType': 'كوت', 'measurementName': 'اليد', 'measurementValue': '16'},
+          {'pieceType': 'كوت', 'measurementName': 'وسع الصدر', 'measurementValue': '28'},
+          {'pieceType': 'كوت', 'measurementName': 'وسع البطن', 'measurementValue': '27'},
+          {'pieceType': 'كوت', 'measurementName': 'فتحة اليد', 'measurementValue': '4'},
+          {'pieceType': 'كوت', 'measurementName': 'وسع المرفق', 'measurementValue': '4.5'},
+          {'pieceType': 'قميص', 'measurementName': 'الطول', 'measurementValue': '18'},
+          {'pieceType': 'قميص', 'measurementName': 'الكتف', 'measurementValue': '13'},
+          {'pieceType': 'قميص', 'measurementName': 'اليد', 'measurementValue': '15'},
+          {'pieceType': 'قميص', 'measurementName': 'وسع الصدر', 'measurementValue': '28'},
+          {'pieceType': 'قميص', 'measurementName': 'وسع البطن', 'measurementValue': '26'},
+          {'pieceType': 'قميص', 'measurementName': 'الرقبة', 'measurementValue': '11'},
+        ]);
+      }
       return jsonResponse(measurements(path.contains('/2/') ? '20' : '10'));
     }
     if (path == '/consumption-rules/evaluate') {
       final input = jsonDecode(request.body) as Map<String, dynamic>;
       consumptionRequests.add(input);
+      if (useKotAndShirtScenario) {
+        final measurementsInput =
+            Map<String, dynamic>.from(input['measurements'] as Map? ?? const {});
+        final hasChest = measurementsInput.containsKey('chest');
+        if (!hasChest) {
+          return jsonResponse({'message': 'القياسات المطلوبة ناقصة: chest.'}, 400);
+        }
+        return jsonResponse({
+          'value': input['productTypeId'] == 3 ? 44 : 37,
+          'unit': 'Inch',
+        });
+      }
       if (usePantsPricing && input['productTypeId'] == 7) {
         return jsonResponse({'value': 29, 'unit': 'بوصة'});
       }
       return jsonResponse({'value': 36, 'unit': 'Inch'});
     }
     if (path.startsWith('/pricing-engine/tailoring-measurements/')) {
+      if (useKotAndShirtScenario && path.endsWith('/3')) {
+        return jsonResponse([
+          {'measurementProfileId': 11, 'measurementFieldId': 29, 'code': 'length', 'nameAr': 'الطول', 'unit': 'بوصة'},
+          {'measurementProfileId': 11, 'measurementFieldId': 32, 'code': 'chest', 'nameAr': 'وسع الصدر', 'unit': 'بوصة'},
+        ]);
+      }
+      if (useKotAndShirtScenario && path.endsWith('/4')) {
+        return jsonResponse([
+          {'measurementProfileId': 12, 'measurementFieldId': 36, 'code': 'length', 'nameAr': 'الطول', 'unit': 'بوصة'},
+          {'measurementProfileId': 12, 'measurementFieldId': 39, 'code': 'chest', 'nameAr': 'وسع الصدر', 'unit': 'بوصة'},
+        ]);
+      }
       if (usePantsPricing && path.endsWith('/7')) {
         return jsonResponse(_pantsReferenceFields.take(2).toList());
       }
@@ -1202,9 +1460,33 @@ class SalesBackend {
       ] : []);
     }
     if (path == '/pricing-engine/calculate') {
+      final delayedQuote = nextQuoteResponse;
+      nextQuoteResponse = null;
+      if (delayedQuote != null) return delayedQuote.future;
       final quote = jsonDecode(request.body) as Map<String, dynamic>;
       quotes.add(quote);
       final official = quote['officialMeasurements'] as List;
+      if (useKotAndShirtScenario) {
+        final isKot = quote['productTypeId'] == 3;
+        final expectedLengthId = isKot ? 29 : 36;
+        final expectedChestId = isKot ? 32 : 39;
+        final hasLength = official.any((item) => item['measurementFieldId'] == expectedLengthId);
+        final hasChest = official.any((item) => item['measurementFieldId'] == expectedChestId);
+        if (!hasLength || !hasChest) {
+          return jsonResponse({
+            'isReady': false,
+            'reasons': ['القياس الرسمي المطلوب للمجموعة 2 مفقود أو غير صالح أو مكرر.'],
+          });
+        }
+        return jsonResponse({
+          'isReady': true,
+          'inchPrice': isKot ? 30.5555555 : 16.6666666,
+          'finalPriceTotal': isKot ? 9240.0 : 2641.5,
+          'pieceProfitValuePerPiece': 0,
+          'globalProfitValuePerPiece': isKot ? 2395.56 : 684.83,
+          'measurementCostQuoteVersion': isKot ? 'kot-quote' : 'shirt-quote',
+        });
+      }
       if (usePantsPricing && quote['productTypeId'] == 7) {
         final isReady = official.any((field) => field['measurementFieldId'] == 55);
         return jsonResponse({
@@ -1234,21 +1516,56 @@ class SalesBackend {
         'derivedBalance': 0, 'historicalSnapshotBalance': 0,
         'createdAt': '2026-01-01T00:00:00Z'}]);
     }
+    if (path == '/sales-reference/version') {
+      return jsonResponse({
+        'schemaVersion': 1,
+        'version': useOfficialPricingField
+            ? 'official-pricing-test'
+            : useKotAndShirtScenario
+                ? snapshotVersion
+                : 'test',
+      });
+    }
     return jsonResponse({
       'schemaVersion': 1,
-      'version': useOfficialPricingField ? 'official-pricing-test' : 'test',
+      'version': useOfficialPricingField
+          ? 'official-pricing-test'
+          : useKotAndShirtScenario
+              ? snapshotVersion
+              : 'test',
       'productTypes': [
         {'productTypeId': 10, 'code': 'THOBE', 'nameAr': useOfficialPricingField ? 'ثوب قطري' : 'ثوب', 'isActive': true},
         if (useOfficialPricingField)
           {'productTypeId': 11, 'code': 'THOBE_HIJAZI', 'nameAr': 'ثوب حجازي', 'isActive': true},
         if (usePantsPricing)
           {'productTypeId': 7, 'code': 'PANTS', 'nameAr': 'بنطلون', 'isActive': true},
+        if (useKotAndShirtScenario) ...[
+          {'productTypeId': 3, 'code': 'KOT', 'nameAr': 'كوت', 'isActive': true},
+          {'productTypeId': 4, 'code': 'SHIRT', 'nameAr': 'قميص', 'isActive': true},
+        ],
       ],
       'measurementFields': [
         {'productTypeId': 10, 'code': 'length', 'nameAr': 'الطول'},
         if (useOfficialPricingField)
           {'productTypeId': 11, 'code': 'length', 'nameAr': 'الطول'},
         if (usePantsPricing) ..._pantsReferenceFields,
+        if (useKotAndShirtScenario) ...[
+          {'productTypeId': 3, 'measurementProfileId': 11, 'measurementFieldId': 129, 'code': 'length_old', 'nameAr': 'الطول', 'unit': 'بوصة', 'isRequired': false, 'sequence': 0},
+          {'productTypeId': 3, 'measurementProfileId': 11, 'measurementFieldId': 132, 'code': 'chest_old', 'nameAr': 'وسع الصدر', 'unit': 'بوصة', 'isRequired': false, 'sequence': 3},
+          {'productTypeId': 3, 'measurementProfileId': 11, 'measurementFieldId': 29, 'code': 'length', 'nameAr': 'الطول', 'unit': 'بوصة', 'isRequired': true, 'sequence': 0},
+          {'productTypeId': 3, 'measurementProfileId': 11, 'measurementFieldId': 30, 'code': 'shoulder', 'nameAr': 'الكتف', 'unit': 'بوصة', 'isRequired': true, 'sequence': 1},
+          {'productTypeId': 3, 'measurementProfileId': 11, 'measurementFieldId': 31, 'code': 'sleeve', 'nameAr': 'اليد', 'unit': 'بوصة', 'isRequired': true, 'sequence': 2},
+          {'productTypeId': 3, 'measurementProfileId': 11, 'measurementFieldId': 32, 'code': 'chest', 'nameAr': 'وسع الصدر', 'unit': 'بوصة', 'isRequired': true, 'sequence': 3},
+          {'productTypeId': 3, 'measurementProfileId': 11, 'measurementFieldId': 33, 'code': 'waist', 'nameAr': 'وسع البطن', 'unit': 'بوصة', 'isRequired': true, 'sequence': 4},
+          {'productTypeId': 3, 'measurementProfileId': 11, 'measurementFieldId': 34, 'code': 'armhole', 'nameAr': 'فتحة اليد', 'unit': 'بوصة', 'isRequired': true, 'sequence': 5},
+          {'productTypeId': 3, 'measurementProfileId': 11, 'measurementFieldId': 35, 'code': 'armOpening', 'nameAr': 'وسع المرفق', 'unit': 'بوصة', 'isRequired': true, 'sequence': 6},
+          {'productTypeId': 4, 'measurementProfileId': 12, 'measurementFieldId': 36, 'code': 'length', 'nameAr': 'الطول', 'unit': 'بوصة', 'isRequired': true, 'sequence': 0},
+          {'productTypeId': 4, 'measurementProfileId': 12, 'measurementFieldId': 37, 'code': 'shoulder', 'nameAr': 'الكتف', 'unit': 'بوصة', 'isRequired': true, 'sequence': 1},
+          {'productTypeId': 4, 'measurementProfileId': 12, 'measurementFieldId': 38, 'code': 'sleeve', 'nameAr': 'اليد', 'unit': 'بوصة', 'isRequired': true, 'sequence': 2},
+          {'productTypeId': 4, 'measurementProfileId': 12, 'measurementFieldId': 39, 'code': 'chest', 'nameAr': 'وسع الصدر', 'unit': 'بوصة', 'isRequired': true, 'sequence': 3},
+          {'productTypeId': 4, 'measurementProfileId': 12, 'measurementFieldId': 40, 'code': 'waist', 'nameAr': 'وسع البطن', 'unit': 'بوصة', 'isRequired': true, 'sequence': 4},
+          {'productTypeId': 4, 'measurementProfileId': 12, 'measurementFieldId': 41, 'code': 'neck', 'nameAr': 'الرقبة', 'unit': 'بوصة', 'isRequired': true, 'sequence': 5},
+        ],
       ],
     });
   }
