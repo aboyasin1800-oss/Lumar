@@ -1,14 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { gatewayServer } from '../src/http.mjs';
 import { SessionManager } from '../src/session.mjs';
 
 const token = 'a'.repeat(64);
 
-async function host(context, options = {}) {
-  const manager = new SessionManager(() => { throw new Error('No live account in HTTP tests'); },
+function isolatedManager() {
+  return new SessionManager(() => { throw new Error('No live account in HTTP tests'); },
     { read: () => ({ linked: false, connect: false, loggedOut: false }), write: () => {} });
+}
+
+async function host(context, { manager = isolatedManager(), ...options } = {}) {
   const server = gatewayServer(manager, { token, ...options });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -48,6 +52,62 @@ test('health is independent of WhatsApp and responses cannot be cached', async c
   assert.equal((await health.json()).healthy, true);
   assert.equal((await (await call('/session/status')).json()).state, 'NotLinked');
   assert.equal((await (await call('/session/link-material')).json()).value, null);
+});
+
+test('idempotency HTTP serializes a cached result and rejects changed media with 409', async context => {
+  const { call, manager } = await host(context);
+  manager.state = 'Connected';
+  let providerCalls = 0;
+  manager.driver = { send: async () => { providerCalls += 1; return 'wamid.http'; } };
+  const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const message = { customerMessageId: 501, recipient: '966000000000', text: 'fixture only',
+    media: { mimeType: 'image/png', filename: 'fixture.png', base64: png.toString('base64') } };
+  const [first, replay] = await Promise.all([call('/messages/send', message), call('/messages/send', message)]);
+  assert.equal(first.status, 200);
+  assert.equal(replay.status, 200);
+  const sent = await first.json();
+  assert.deepEqual(sent, { outcome: 'Sent', providerMessageId: 'wamid.http', retryable: false });
+  assert.deepEqual(await replay.json(), sent);
+
+  const changed = await call('/messages/send', { ...message,
+    media: { ...message.media, base64: Buffer.concat([png, Buffer.from([1])]).toString('base64') } });
+  assert.equal(changed.status, 409);
+  assert.deepEqual(await changed.json(), { code: 'IDEMPOTENCY_CONFLICT', outcome: 'Failed', retryable: false });
+  const lookup = await call('/session/provider-id/501');
+  assert.deepEqual(await lookup.json(), { customerMessageId: 501, providerMessageId: 'wamid.http', ackLevel: null, status: null, occurredAtUtc: null });
+  assert.equal(providerCalls, 1);
+});
+
+test('idempotency HTTP replays a URL-backed message without downloading the media again', async context => {
+  let mediaDownloads = 0;
+  const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const mediaServer = createServer((request, response) => {
+    mediaDownloads += 1;
+    if (mediaDownloads > 1) { response.writeHead(404).end(); return; }
+    response.writeHead(200, { 'Content-Type': 'image/png' }).end(png);
+  });
+  mediaServer.listen(0, '127.0.0.1');
+  await once(mediaServer, 'listening');
+  context.after(() => new Promise(resolve => { mediaServer.closeAllConnections(); mediaServer.close(resolve); }));
+  const mediaOrigin = `http://127.0.0.1:${mediaServer.address().port}`;
+  const { call, manager } = await host(context, { mediaOrigin });
+  manager.state = 'Connected';
+  let providerCalls = 0;
+  manager.driver = { send: async ({ media }) => {
+    providerCalls += 1;
+    assert.equal(media.base64, png.toString('base64'));
+    return 'wamid.url';
+  } };
+  const message = { customerMessageId: 502, recipient: '966000000000', text: 'fixture only', imageUrl: `${mediaOrigin}/image` };
+  const first = await call('/messages/send', message);
+  const replay = await call('/messages/send', message);
+  assert.equal(first.status, 200);
+  assert.equal(replay.status, 200);
+  assert.deepEqual(await replay.json(), await first.json());
+  const changed = await call('/messages/send', { ...message, imageUrl: `${mediaOrigin}/different-image` });
+  assert.equal(changed.status, 409);
+  assert.equal(mediaDownloads, 1);
+  assert.equal(providerCalls, 1);
 });
 
 test('official customer recipients are accepted after local validation without test-recipient lock', async context => {

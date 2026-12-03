@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync, statSync, lstatSync, readlinkSync, mkdirSync, chmodSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readdirSync, readFileSync, statSync, lstatSync, readlinkSync, mkdirSync, chmodSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { acquireInstanceLock, dataDirectory, protectDirectory, validateLinuxStorageDirectory, SessionStore, gatewayToken } from '../src/storage.mjs';
@@ -52,7 +52,31 @@ test('protectDirectory rejects a dangling directory link without creating its ta
   assert.throws(() => lstatSync(target), { code: 'ENOENT' });
 });
 
-test('Windows ACL protection, token durability and atomic session state survive reconstruction', context => {
+const tokenEnvironment = 'LUMAR_LOCAL_WHATSAPP_GATEWAY_TOKEN';
+const fixtureToken = 'a7'.repeat(32);
+
+function setTokenEnvironment(context, value) {
+  const previousToken = process.env[tokenEnvironment];
+  context.after(() => {
+    if (previousToken === undefined) delete process.env[tokenEnvironment];
+    else process.env[tokenEnvironment] = previousToken;
+  });
+  if (value === undefined) delete process.env[tokenEnvironment];
+  else process.env[tokenEnvironment] = value;
+}
+
+function linuxTokenDirectory(context, value) {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  context.after(() => Object.defineProperty(process, 'platform', platform));
+  setTokenEnvironment(context, value);
+  const directory = mkdtempSync(join(tmpdir(), 'lumar-wa-token-test-'));
+  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  return directory;
+}
+
+test('Windows Gateway Token stays file-backed and ignores the Linux Environment value', { skip: process.platform !== 'win32' }, context => {
+  setTokenEnvironment(context, fixtureToken);
   const directory = mkdtempSync(join(tmpdir(), 'lumar-wa-storage-test-'));
   context.after(() => rmSync(directory, { recursive: true }));
   protectDirectory(directory);
@@ -60,8 +84,11 @@ test('Windows ACL protection, token durability and atomic session state survive 
   assert.deepEqual(store.read(), { linked: false, connect: false, loggedOut: false });
   store.write({ linked: true, connect: true, loggedOut: false });
   assert.deepEqual(new SessionStore(directory).read(), { linked: true, connect: true, loggedOut: false });
+  assert.throws(() => gatewayToken(directory), { code: 'ENOENT' });
   const token = gatewayToken(directory, true);
-  assert.equal(token.length, 64);
+  assert.equal(/^[a-f0-9]{64}$/.test(token), true);
+  assert.equal(token !== fixtureToken, true);
+  assert.equal(readFileSync(join(directory, 'gateway-token'), 'utf8').trim() === token, true);
   assert.equal(gatewayToken(directory) === token, true);
   assert.equal(readFileSync(join(directory, 'state.json'), 'utf8').includes(token), false);
   store.write({ linked: true, connect: false, loggedOut: false });
@@ -70,6 +97,24 @@ test('Windows ACL protection, token durability and atomic session state survive 
   assert.equal(gatewayToken(directory) === token, true);
   assert.equal(new SessionStore(directory).read().connect, false);
 });
+
+test('Linux Gateway Token uses Environment as-is and writes no files even with create enabled', context => {
+  const directory = linuxTokenDirectory(context, fixtureToken);
+  assert.equal(gatewayToken(directory, true) === fixtureToken, true);
+  assert.equal(gatewayToken(directory) === fixtureToken, true);
+  assert.deepEqual(readdirSync(directory), []);
+});
+
+for (const [label, value] of [['missing', undefined], ['empty', ''], ['invalid', 'z'.repeat(64)], ['padded', ` ${fixtureToken} `]]) {
+  test(`Linux Gateway Token fails closed for a ${label} Environment value without writing files`, context => {
+    const directory = linuxTokenDirectory(context, value);
+    let diagnostic;
+    try { gatewayToken(directory, true); }
+    catch (error) { diagnostic = error.message; }
+    assert.equal(diagnostic === 'INVALID_GATEWAY_TOKEN', true);
+    assert.deepEqual(readdirSync(directory), []);
+  });
+}
 
 test('Linux storage directory and private files use POSIX permissions', { skip: process.platform !== 'linux' }, context => {
   const directory = mkdtempSync(join(tmpdir(), 'lumar-wa-linux-storage-test-'));
@@ -85,19 +130,11 @@ test('Linux storage directory and private files use POSIX permissions', { skip: 
   store.write({ linked: true, connect: true, loggedOut: false });
   assert.equal(statSync(join(directory, 'state.json')).mode & 0o777, 0o600);
 
-  const token = gatewayToken(directory, true);
-  assert.equal(token.length, 64);
-  assert.equal(statSync(join(directory, 'gateway-token')).mode & 0o777, 0o600);
-
   const firstLock = acquireInstanceLock(directory);
   assert.throws(() => acquireInstanceLock(directory), /INSTANCE_LOCKED/);
   firstLock.close();
   const secondLock = acquireInstanceLock(directory);
   secondLock.close();
-
-  const firstToken = gatewayToken(directory);
-  gatewayToken(directory);
-  assert.equal(gatewayToken(directory), firstToken);
 });
 
 test('Linux storage rejects empty, relative and unsafe paths', { skip: process.platform !== 'linux' }, () => {
@@ -127,18 +164,6 @@ test('Linux storage rejects unsafe permissions, ownership, and symbolic links', 
   assert.throws(() => protectDirectory(directory), /LINUX_STORAGE_PERMISSIONS_UNSAFE/);
 
   chmodSync(authDirectory, 0o700);
-  const token = join(directory, 'gateway-token');
-  writeFileSync(token, 'a'.repeat(64), { mode: 0o644 });
-  assert.throws(() => gatewayToken(directory), /UNSAFE_TOKEN_PERMISSIONS/);
-
-  rmSync(token);
-  writeFileSync(token, 'b'.repeat(64), { mode: 0o600 });
-  rmSync(token);
-  symlinkSync(join(directory, 'missing-token-target'), token);
-  assert.throws(() => gatewayToken(directory), /UNSAFE_TOKEN_PATH/);
-
-  rmSync(token);
-  writeFileSync(token, 'c'.repeat(64), { mode: 0o600 });
   const state = join(directory, 'state.json');
   rmSync(state, { force: true });
   symlinkSync(join(directory, 'missing-state-target'), state);

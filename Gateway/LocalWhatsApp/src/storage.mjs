@@ -67,13 +67,12 @@ function validateLinuxSensitiveDirectory(path) {
   if ((info.mode & 0o777) !== 0o700) throw new Error('LINUX_STORAGE_PERMISSIONS_UNSAFE');
 }
 
-function validateLinuxSensitiveFile(path, tokenFile = false) {
+function validateLinuxSensitiveFile(path) {
   const info = lstatIfExists(path);
   if (!info) return;
-  if (info.isSymbolicLink()) throw new Error(tokenFile ? 'UNSAFE_TOKEN_PATH' : 'UNSAFE_SESSION_STORAGE_PATH');
-  if (!info.isFile()) throw new Error(tokenFile ? 'UNSAFE_TOKEN_PATH' : 'UNSAFE_SESSION_STORAGE_PATH');
-  if (info.uid !== process.getuid?.()) throw new Error(tokenFile ? 'UNSAFE_TOKEN_PATH' : 'LINUX_STORAGE_OWNERSHIP_INVALID');
-  if ((info.mode & 0o777) !== 0o600) throw new Error(tokenFile ? 'UNSAFE_TOKEN_PERMISSIONS' : 'LINUX_STORAGE_PERMISSIONS_UNSAFE');
+  if (info.isSymbolicLink() || !info.isFile()) throw new Error('UNSAFE_SESSION_STORAGE_PATH');
+  if (info.uid !== process.getuid?.()) throw new Error('LINUX_STORAGE_OWNERSHIP_INVALID');
+  if ((info.mode & 0o777) !== 0o600) throw new Error('LINUX_STORAGE_PERMISSIONS_UNSAFE');
 }
 
 export function protectDirectory(directory) {
@@ -94,7 +93,6 @@ export function protectDirectory(directory) {
     validateLinuxSensitiveDirectory(join(directory, 'auth'));
     validateLinuxSensitiveDirectory(join(directory, 'web-cache'));
     validateLinuxSensitiveFile(join(directory, 'state.json'));
-    validateLinuxSensitiveFile(join(directory, 'gateway-token'), true);
     return;
   }
 
@@ -140,6 +138,14 @@ export class SessionStore {
       result.providerIdsByCustomerMessageId = providerIdsByCustomerMessageId;
     if (Object.keys(ackByProviderId).length > 0)
       result.ackByProviderId = ackByProviderId;
+    const fingerprints = state.sendFingerprintsByCustomerMessageId;
+    if (fingerprints !== undefined) {
+      if (!fingerprints || typeof fingerprints !== 'object' || Array.isArray(fingerprints)
+        || Object.values(fingerprints).some(value => typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value))) {
+        throw new Error('INVALID_SESSION_STATE');
+      }
+      result.sendFingerprintsByCustomerMessageId = fingerprints;
+    }
     return result;
   }
 
@@ -211,20 +217,21 @@ export function acquireInstanceLock(directory) {
   }
 }
 
+const gatewayTokenPattern = /^[a-f0-9]{64}$/;
+
 export function gatewayToken(directory, create = false) {
+  if (process.platform === 'linux') {
+    const token = process.env.LUMAR_LOCAL_WHATSAPP_GATEWAY_TOKEN;
+    if (!gatewayTokenPattern.test(token)) throw new Error('INVALID_GATEWAY_TOKEN');
+    return token;
+  }
+
   const path = join(directory, 'gateway-token');
-  if (process.platform === 'linux') {
-    if (lstatSync(directory).isSymbolicLink()) throw new Error('UNSAFE_STORAGE_PATH');
-  }
-  if (process.platform === 'linux') {
-    validateLinuxSensitiveFile(path, true);
-  }
   if (!existsSync(path) && create) {
     writeFileSync(path, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 });
-    if (process.platform === 'linux') chmodSync(path, 0o600);
   }
   if (lstatSync(path).isSymbolicLink()) throw new Error('UNSAFE_TOKEN_PATH');
   const token = readFileSync(path, 'utf8').trim();
-  if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('INVALID_GATEWAY_TOKEN');
+  if (!gatewayTokenPattern.test(token)) throw new Error('INVALID_GATEWAY_TOKEN');
   return token;
 }

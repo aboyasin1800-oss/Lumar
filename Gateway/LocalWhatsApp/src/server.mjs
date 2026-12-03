@@ -9,10 +9,11 @@ import { gatewayServer } from './http.mjs';
 const port = Number(process.env.LUMAR_LOCAL_GATEWAY_PORT ?? 5094);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('INVALID_GATEWAY_PORT');
 const directory = dataDirectory();
-protectDirectory(directory);
-const instanceLock = process.platform === 'linux' ? acquireInstanceLock(directory) : null;
+const linux = process.platform === 'linux';
+if (!linux) protectDirectory(directory);
 const lock = process.platform === 'win32' ? createLock(socket => socket.destroy()) : null;
 const pipe = String.raw`\\.\pipe\lumar-wa-${createHash('sha256').update(directory.toLowerCase()).digest('hex').slice(0, 24)}`;
+let instanceLock;
 let manager;
 let server;
 let stopping = false;
@@ -43,11 +44,19 @@ async function shutdown() {
 }
 
 try {
+  let linuxToken;
+  if (linux) {
+    startupStage = 'GATEWAY_TOKEN';
+    linuxToken = gatewayToken(directory);
+    startupStage = 'STORAGE_ACCESS';
+    protectDirectory(directory);
+    startupStage = 'INSTANCE_LOCK';
+    instanceLock = acquireInstanceLock(directory);
+  }
   if (lock && pipe) {
     lock.listen(pipe);
     await once(lock, 'listening');
   }
-  startupStage = 'STORAGE_ACCESS';
   startupStage = 'SESSION_STATE';
   manager = new SessionManager(() => new WebDriver(directory), new SessionStore(directory));
   startupStage = 'GATEWAY_TOKEN';
@@ -55,7 +64,7 @@ try {
     || process.env.LUMAR_PUBLIC_BACKEND_BASE_URL
     || process.env.LUMAR_LOCAL_MEDIA_ORIGIN
     || '';
-  server = gatewayServer(manager, { token: gatewayToken(directory, true),
+  server = gatewayServer(manager, { token: linuxToken ?? gatewayToken(directory, true),
     testRecipient: process.env.LUMAR_LOCAL_TEST_RECIPIENT ?? '',
     mediaOrigin: mediaOrigin.replace(/\/$/, '') });
   startupStage = 'HTTP_BIND';

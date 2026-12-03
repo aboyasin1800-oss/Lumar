@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { timingSafeEqual, createHash } from 'node:crypto';
-import { GatewayError } from './session.mjs';
+import { GatewayError, normalizeCustomerMessageId } from './session.mjs';
 
 const hash = value => createHash('sha256').update(value).digest();
 const actions = new Set(['link', 'disconnect', 'logout', 'reconnect', 'replace']);
@@ -148,7 +148,9 @@ export function gatewayServer(manager, { token, testRecipient = '', mediaOrigin 
           throw new GatewayError('INVALID_MESSAGE', 400);
         }
 
+        const key = normalizeCustomerMessageId(body.customerMessageId);
         let media = null;
+        let loadRemoteMedia;
         if (body.media != null) {
           const normalizedMedia = normalizeInternalMedia(body.media);
           if (normalizedMedia.status === 'oversized') {
@@ -162,21 +164,27 @@ export function gatewayServer(manager, { token, testRecipient = '', mediaOrigin 
           media = normalizedMedia.value;
           safeStageLog('media-validation', { status: 'internal-media-ready', mimeType: media.mimeType, bytes: Buffer.byteLength(media.base64, 'base64'), filename: media.filename });
         } else if (body.imageUrl) {
-          safeStageLog('media-validation', { status: 'remote-media-load-start' });
-          media = await loadMedia(body.imageUrl, mediaOrigin);
-          safeStageLog('media-validation', { status: 'remote-media-ready', mimeType: media.mimeType, bytes: Buffer.byteLength(media.base64, 'base64') });
+          const fetchMedia = async () => {
+            safeStageLog('media-validation', { status: 'remote-media-load-start' });
+            const downloaded = await loadMedia(body.imageUrl, mediaOrigin);
+            safeStageLog('media-validation', { status: 'remote-media-ready', mimeType: downloaded.mimeType, bytes: Buffer.byteLength(downloaded.base64, 'base64') });
+            return downloaded;
+          };
+          if (key === null) media = await fetchMedia();
+          else loadRemoteMedia = fetchMedia;
         }
 
         safeStageLog('send-gateway', {
           status: 'before-send-message',
           pid: process.pid,
-          customerMessageId: body.customerMessageId == null ? null : String(body.customerMessageId),
+          customerMessageId: key,
         });
-        const result = await manager.send({ recipient: body.recipient, text: body.text, media, customerMessageId: body.customerMessageId });
+        const result = await manager.send({ recipient: body.recipient, text: body.text, media, customerMessageId: body.customerMessageId },
+          { imageUrl: body.imageUrl || null, loadMedia: loadRemoteMedia });
         safeStageLog('send-gateway', {
           status: 'after-send-message',
           pid: process.pid,
-          customerMessageId: body.customerMessageId == null ? null : String(body.customerMessageId),
+          customerMessageId: key,
           outcome: result?.outcome ?? 'unknown',
           providerMessageIdPresent: Boolean(result?.providerMessageId),
         });

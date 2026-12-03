@@ -1,12 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { SessionManager } from '../src/session.mjs';
+import { SessionStore } from '../src/storage.mjs';
 import { WebDriver } from '../src/web-driver.mjs';
 
-function fixture(saved = { linked: false, connect: false }) {
+function fixture(saved = { linked: false, connect: false }, persistedStore) {
   const drivers = [];
-  const store = { read: () => ({ ...saved }), write: value => { saved = { ...value }; } };
+  const store = persistedStore ?? { read: () => ({ ...saved }), write: value => { saved = { ...value }; } };
   const factory = () => {
     const driver = new EventEmitter();
     driver.initialize = () => {};
@@ -112,6 +116,117 @@ test('concurrent commands are rejected while sending, not queued', async () => {
   await assert.rejects(manager.send({ text: 'other' }), { code: 'BUSY' });
   complete('provider-id');
   assert.deepEqual(await sending, { outcome: 'Sent', providerMessageId: 'provider-id', retryable: false });
+});
+
+test('idempotency replays the saved provider result and rejects changed payloads', async () => {
+  const { manager, drivers } = fixture();
+  await manager.command('link');
+  const [driver] = drivers;
+  driver.emit('ready', '967777123456');
+  let providerCalls = 0;
+  driver.send = async () => { providerCalls += 1; return 'wamid.first'; };
+  const message = { customerMessageId: 401, recipient: 'fixture-recipient', text: 'fixture message' };
+  const sent = await manager.send(message);
+  assert.deepEqual(sent, { outcome: 'Sent', providerMessageId: 'wamid.first', retryable: false });
+  assert.deepEqual(await manager.send({ ...message, customerMessageId: '401' }), sent);
+  await assert.rejects(manager.send({ ...message, text: 'different message' }), { code: 'IDEMPOTENCY_CONFLICT', status: 409 });
+  assert.equal(providerCalls, 1);
+  assert.equal(manager.providerIdStatus(401).providerMessageId, sent.providerMessageId);
+});
+
+test('idempotency coalesces simultaneous sends with the same key before calling the provider again', async () => {
+  const { manager, drivers } = fixture();
+  await manager.command('link');
+  const [driver] = drivers;
+  driver.emit('ready', '967777123456');
+  let providerCalls = 0;
+  const confirmation = Promise.withResolvers();
+  driver.send = () => { providerCalls += 1; return confirmation.promise; };
+  const message = { customerMessageId: 402, recipient: 'fixture-recipient', text: 'fixture message' };
+
+  const first = manager.send(message);
+  const replay = manager.send({ ...message });
+  await assert.rejects(manager.send({ ...message, recipient: 'different-recipient' }), { code: 'IDEMPOTENCY_CONFLICT' });
+  assert.equal(providerCalls, 1);
+  confirmation.resolve('wamid.concurrent');
+  const [sent, reused] = await Promise.all([first, replay]);
+  assert.deepEqual(reused, sent);
+  assert.equal(sent.providerMessageId, 'wamid.concurrent');
+  assert.equal(providerCalls, 1);
+});
+
+test('idempotency survives reconstruction and preserves the confirmed id and its ACK', async context => {
+  const directory = mkdtempSync(join(tmpdir(), 'lumar-wa-idempotency-test-'));
+  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  const store = new SessionStore(directory);
+  const { manager, drivers } = fixture(undefined, store);
+  await manager.command('link');
+  const [driver] = drivers;
+  driver.emit('ready', '967777123456');
+  let providerCalls = 0;
+  const message = { customerMessageId: 403, recipient: 'fixture-recipient', text: 'fixture message' };
+  driver.send = async () => {
+    providerCalls += 1;
+    assert.match(store.read().sendFingerprintsByCustomerMessageId['403'], /^[a-f0-9]{64}$/);
+    driver.emit('provider-id', 'wamid.provisional', 403);
+    return 'wamid.persisted';
+  };
+
+  const sent = await manager.send(message);
+  const ack = { providerMessageId: sent.providerMessageId, ackLevel: 3, status: 'Delivered', occurredAtUtc: '2026-01-01T00:00:00.000Z' };
+  driver.emit('provider-id', 'wamid.unrelated', 403);
+  driver.emit('ack', ack.providerMessageId, ack);
+  assert.deepEqual(manager.providerIdStatus(403), ack);
+  assert.equal(readFileSync(store.path, 'utf8').includes(message.text), false);
+
+  const restored = new SessionManager(() => assert.fail('Replay must not initialize a driver'), new SessionStore(directory));
+  assert.equal(restored.status().state, 'Disconnected');
+  assert.deepEqual(await restored.send(message), sent);
+  assert.deepEqual(restored.providerIdStatus(403), ack);
+  assert.deepEqual(restored.ackStatus(ack.providerMessageId), ack);
+  assert.equal(providerCalls, 1);
+});
+
+test('idempotency never reissues a reserved request whose provider result is unknown after reconstruction', async context => {
+  const directory = mkdtempSync(join(tmpdir(), 'lumar-wa-idempotency-test-'));
+  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  const { manager, drivers } = fixture(undefined, new SessionStore(directory));
+  await manager.command('link');
+  const [driver] = drivers;
+  driver.emit('ready', '967777123456');
+  let providerCalls = 0;
+  driver.send = async () => { providerCalls += 1; throw new Error('fixture outcome unknown'); };
+  const message = { customerMessageId: 404, recipient: 'fixture-recipient', text: 'fixture message' };
+
+  await assert.rejects(manager.send(message), { code: 'SEND_UNCONFIRMED', status: 502 });
+  const restored = new SessionManager(() => assert.fail('Replay must not initialize a driver'), new SessionStore(directory));
+  await assert.rejects(restored.send(message), { code: 'SEND_UNCONFIRMED', status: 502 });
+  await assert.rejects(restored.send({ ...message, text: 'changed' }), { code: 'IDEMPOTENCY_CONFLICT' });
+  assert.equal(providerCalls, 1);
+});
+
+test('idempotency never calls the provider if the reservation cannot be saved', async () => {
+  let canWrite = false;
+  const store = {
+    read: () => ({ linked: true, connect: false, loggedOut: false }),
+    write: () => { if (!canWrite) throw new Error('test state write failed'); },
+  };
+  const manager = new SessionManager(() => assert.fail('Unexpected driver creation'), store);
+  manager.state = 'Connected';
+  let providerCalls = 0;
+  manager.driver = { send: async () => { providerCalls += 1; return 'wamid.reserved'; } };
+  const message = { customerMessageId: 406, recipient: 'fixture-recipient', text: 'fixture message' };
+  await assert.rejects(manager.send(message), { message: 'test state write failed' });
+  assert.equal(providerCalls, 0);
+  canWrite = true;
+  assert.equal((await manager.send(message)).providerMessageId, 'wamid.reserved');
+  assert.equal(providerCalls, 1);
+});
+
+test('idempotency rejects a legacy provider mapping with no verifiable fingerprint', async () => {
+  const { manager } = fixture({ linked: true, connect: false, providerIdsByCustomerMessageId: { 405: 'wamid.legacy' } });
+  await assert.rejects(manager.send({ customerMessageId: 405, text: 'fixture message' }), { code: 'IDEMPOTENCY_CONFLICT' });
+  assert.equal(manager.providerIdStatus(405).providerMessageId, 'wamid.legacy');
 });
 
 test('web driver waits for the official message_create event when the direct send result has no trusted provider id', async () => {
