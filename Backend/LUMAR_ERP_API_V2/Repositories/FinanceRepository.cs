@@ -1,4 +1,4 @@
-using LUMAR_ERP_API_V2.Data; using LUMAR_ERP_API_V2.DTOs.Finance; using Microsoft.Data.SqlClient;
+using System.Text.Json; using LUMAR_ERP_API_V2.Data; using LUMAR_ERP_API_V2.DTOs.Finance; using Microsoft.Data.SqlClient;
 namespace LUMAR_ERP_API_V2.Repositories;
 public sealed class FinanceRepository(ReadOnlySqlConnectionFactory connections) : IFinanceRepository
 {
@@ -201,12 +201,282 @@ public sealed class FinanceRepository(ReadOnlySqlConnectionFactory connections) 
 
         var revenue = SumType("Revenue");
         var expenses = SumType("Expense");
-        var costOfGoodsSold = Account("5200");
+        var profitLoss = await ReadProfitLossAsync(connection, revenue, expenses, ct);
 
         return new FinancialStatementsDto(
             new FinancialBalanceSheetDto(assets, liabilities, accountsReceivable, accountsPayable, inventoryValue, equity, openOrdersRemaining),
             new FinancialCashFlowDto(customerCollections, customerAdvances, refunds, cashAccountsBalance, customerCollections + customerAdvances - refunds, generalLedgerCashBalance, cashDifference, Math.Abs(cashDifference) < 0.005m),
-            new FinancialProfitLossDto(revenue, expenses, costOfGoodsSold, revenue - costOfGoodsSold, revenue - expenses));
+            profitLoss);
+    }
+
+    private static async Task<FinancialProfitLossDto> ReadProfitLossAsync(SqlConnection connection, decimal revenue, decimal expenses, CancellationToken ct)
+    {
+        const string postingsSql = """
+            WITH CostJournal AS (
+                SELECT CASE WHEN ae.AccountingEventType = 33 THEN ae.OriginalAccountingEventId ELSE ae.AccountingEventId END AS OriginalEventId,
+                       SUM(CASE WHEN ae.AccountingEventType = 33 THEN CAST(0 AS decimal(18,2)) ELSE jl.DebitAmount - jl.CreditAmount END) AS OriginalExpense,
+                       SUM(CASE WHEN ae.AccountingEventType = 33 THEN jl.DebitAmount - jl.CreditAmount ELSE CAST(0 AS decimal(18,2)) END) AS ReversalExpense,
+                       SUM(CASE WHEN ae.AccountingEventType = 33 THEN 0 ELSE 1 END) AS OriginalLines,
+                       SUM(CASE WHEN ae.AccountingEventType = 33 THEN 1 ELSE 0 END) AS ReversalLines
+                FROM dbo.JournalEntryLines jl
+                INNER JOIN dbo.LedgerAccounts la ON la.LedgerAccountId = jl.LedgerAccountId AND la.IsActive = 1 AND la.AccountType = N'Expense'
+                INNER JOIN dbo.JournalEntries je ON je.JournalEntryId = jl.JournalEntryId
+                INNER JOIN dbo.AccountingEvents ae ON ae.AccountingEventId = je.AccountingEventId
+                WHERE ae.AccountingEventType IN (11, 13, 35)
+                   OR (ae.AccountingEventType = 33 AND ae.OriginalAccountingEventId IS NOT NULL)
+                GROUP BY CASE WHEN ae.AccountingEventType = 33 THEN ae.OriginalAccountingEventId ELSE ae.AccountingEventId END
+            )
+            SELECT original.AccountingEventId, original.AccountingEventType, original.PostingAmount,
+                   COALESCE(tailoring.PostingAmount, localCost.PostingAmount, importedCost.PostingAmount), tailoring.OrderId,
+                   COALESCE(journal.OriginalExpense, 0), COALESCE(journal.ReversalExpense, 0),
+                   COALESCE(journal.OriginalLines, 0), COALESCE(journal.ReversalLines, 0),
+                   CAST(CASE WHEN EXISTS (SELECT 1 FROM dbo.AccountingEvents reversal
+                       WHERE reversal.AccountingEventType = 33 AND reversal.OriginalAccountingEventId = original.AccountingEventId) THEN 1 ELSE 0 END AS bit),
+                   original.Status, localCost.Quantity, product.MeasurementSnapshot
+            FROM dbo.AccountingEvents original
+            LEFT JOIN CostJournal journal ON journal.OriginalEventId = original.AccountingEventId
+            LEFT JOIN dbo.TailoringCostPostings tailoring ON original.AccountingEventType = 35
+                AND original.SourceType = N'TailoringCostPosting' AND original.SourceId = tailoring.TailoringCostPostingId
+                AND tailoring.AccountingEventId = original.AccountingEventId
+            LEFT JOIN dbo.ReadyMadeSaleCostPostings localCost ON original.AccountingEventType = 11
+                AND original.ReadyMadeSaleCostPostingId = localCost.ReadyMadeSaleCostPostingId
+                AND localCost.AccountingEventId = original.AccountingEventId
+            LEFT JOIN dbo.ImportedReadyMadeSaleCostPostings importedCost ON original.AccountingEventType = 13
+                AND original.ImportedReadyMadeSaleCostPostingId = importedCost.ImportedReadyMadeSaleCostPostingId
+                AND importedCost.AccountingEventId = original.AccountingEventId
+            LEFT JOIN dbo.ReadyMadeInventoryProducts product ON product.ReadyMadeInventoryProductId = localCost.ReadyMadeInventoryProductId
+            WHERE original.AccountingEventType IN (11, 13, 35)
+            ORDER BY original.AccountingEventId;
+            """;
+        var postings = new List<CostPosting>();
+        await using (var command = new SqlCommand(postingsSql, connection))
+        await using (var reader = await command.ExecuteReaderAsync(ct))
+        {
+            while (await reader.ReadAsync(ct))
+                postings.Add(new CostPosting(reader.GetInt64(0), reader.GetByte(1), reader.GetDecimal(2),
+                    reader.IsDBNull(3) ? null : reader.GetDecimal(3), reader.IsDBNull(4) ? null : reader.GetInt32(4),
+                    reader.GetDecimal(5), reader.GetDecimal(6), reader.GetInt32(7), reader.GetInt32(8),
+                    reader.GetBoolean(9), reader.GetString(10), reader.IsDBNull(11) ? null : reader.GetDecimal(11),
+                    reader.IsDBNull(12) ? null : reader.GetString(12)));
+        }
+
+        const string piecesSql = """
+            SELECT item.OrderID, item.OrderItemID, item.Quantity, piece.PieceID, piece.PieceStatus,
+                   CAST(CASE WHEN EXISTS (SELECT 1 FROM dbo.FabricConsumptionSources source
+                       WHERE source.OrderItemId = item.OrderItemID AND source.AccountingEventId IS NOT NULL) THEN 1 ELSE 0 END AS bit),
+                   sale.OriginalPricingSnapshot, sale.ApprovedPricingSnapshot
+            FROM dbo.TailoringCostPostings posting
+            INNER JOIN dbo.OrderItems item ON item.OrderID = posting.OrderId
+            LEFT JOIN dbo.Pieces piece ON piece.OrderItemID = item.OrderItemID
+            LEFT JOIN dbo.TailoringPieceSaleValues sale ON sale.PieceID = piece.PieceID
+            WHERE posting.AccountingEventId IS NOT NULL
+              AND item.ReadyMadeInventoryProductId IS NULL AND item.ImportedReadyMadeProductId IS NULL
+            ORDER BY item.OrderID, item.OrderItemID, piece.PieceID;
+            """;
+        var pieces = new List<TailoringPiece>();
+        await using (var command = new SqlCommand(piecesSql, connection))
+        await using (var reader = await command.ExecuteReaderAsync(ct))
+        {
+            while (await reader.ReadAsync(ct))
+                pieces.Add(new TailoringPiece(reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2),
+                    reader.IsDBNull(3) ? null : reader.GetInt32(3), reader.IsDBNull(4) ? null : reader.GetString(4),
+                    reader.GetBoolean(5), reader.IsDBNull(6) ? null : reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7)));
+        }
+
+        const string unpostedSalesSql = """
+            SELECT CAST(CASE WHEN EXISTS (
+                SELECT 1 FROM dbo.Orders orders
+                WHERE orders.RevenueRecognized = 1 AND orders.OrderStatus <> N'Cancelled'
+                  AND EXISTS (SELECT 1 FROM dbo.OrderItems item WHERE item.OrderID = orders.OrderID
+                      AND item.ReadyMadeInventoryProductId IS NULL AND item.ImportedReadyMadeProductId IS NULL)
+                  AND NOT EXISTS (SELECT 1 FROM dbo.TailoringCostPostings posting
+                      INNER JOIN dbo.AccountingEvents ae ON ae.AccountingEventId = posting.AccountingEventId
+                          AND ae.AccountingEventType = 35 AND ae.SourceType = N'TailoringCostPosting'
+                          AND ae.SourceId = posting.TailoringCostPostingId
+                      WHERE posting.OrderId = orders.OrderID)
+            ) OR EXISTS (
+                SELECT 1 FROM dbo.OrderItems item
+                INNER JOIN dbo.Orders orders ON orders.OrderID = item.OrderID
+                WHERE orders.RevenueRecognized = 1 AND orders.OrderStatus <> N'Cancelled'
+                  AND ((item.ReadyMadeInventoryProductId IS NOT NULL AND NOT EXISTS (
+                      SELECT 1 FROM dbo.ReadyMadeSaleCostPostings posting
+                      INNER JOIN dbo.AccountingEvents ae ON ae.AccountingEventId = posting.AccountingEventId
+                          AND ae.AccountingEventType = 11 AND ae.ReadyMadeSaleCostPostingId = posting.ReadyMadeSaleCostPostingId
+                      WHERE posting.OrderItemId = item.OrderItemID))
+                    OR (item.ImportedReadyMadeProductId IS NOT NULL AND NOT EXISTS (
+                      SELECT 1 FROM dbo.ImportedReadyMadeSaleCostPostings posting
+                      INNER JOIN dbo.AccountingEvents ae ON ae.AccountingEventId = posting.AccountingEventId
+                          AND ae.AccountingEventType = 13 AND ae.ImportedReadyMadeSaleCostPostingId = posting.ImportedReadyMadeSaleCostPostingId
+                      WHERE posting.OrderItemId = item.OrderItemID)))
+            ) THEN 1 ELSE 0 END AS decimal(18,2));
+            """;
+        var hasUnpostedSales = await ReadDecimalAsync(connection, unpostedSalesSql, ct) != 0m;
+        return BuildProfitLoss(revenue, expenses, postings, pieces, hasUnpostedSales);
+    }
+
+    internal sealed record CostPosting(long EventId, byte EventType, decimal EventAmount, decimal? SourceAmount, int? TailoringOrderId, decimal OriginalExpense, decimal ReversalExpense, int OriginalLines, int ReversalLines, bool HasReversal, string Status, decimal? LocalQuantity = null, string? LocalSnapshot = null);
+    internal sealed record TailoringPiece(int OrderId, int OrderItemId, int Quantity, int? PieceId, string? Status, bool HasFabricSource, string? OriginalSnapshot, string? ApprovedSnapshot);
+    private sealed record CostSnapshot(decimal Fabric, decimal Sewing, decimal Consumables, decimal Ironing, decimal Fixed, decimal Full);
+
+    internal static FinancialProfitLossDto BuildProfitLoss(decimal revenue, decimal expenses, IReadOnlyList<CostPosting> postings, IReadOnlyList<TailoringPiece> pieces, bool hasUnpostedSales = false)
+    {
+        decimal fabric = 0m, sewing = 0m, consumables = 0m, ironing = 0m, fixedOperating = 0m;
+        decimal local = 0m, imported = 0m, other = 0m, postedExpenses = 0m;
+        var complete = !hasUnpostedSales;
+        var seenEvents = new HashSet<long>();
+        var piecesByOrder = pieces.ToLookup(piece => piece.OrderId);
+
+        foreach (var posting in postings)
+        {
+            if (!seenEvents.Add(posting.EventId))
+            {
+                complete = false;
+                continue;
+            }
+            if (posting.EventType is not (11 or 13 or 35) || posting.SourceAmount is null)
+            {
+                complete = false;
+                continue;
+            }
+
+            var netExpense = posting.OriginalExpense + posting.ReversalExpense;
+            postedExpenses += netExpense;
+            var validReversal = posting.HasReversal
+                ? posting.ReversalLines > 0 && posting.ReversalExpense == -posting.OriginalExpense
+                : posting.ReversalLines == 0 && posting.ReversalExpense == 0m && !posting.Status.Equals("Reversed", StringComparison.OrdinalIgnoreCase);
+            var validPosting = posting.OriginalLines > 0 && posting.EventAmount == posting.SourceAmount.Value
+                && posting.OriginalExpense == posting.SourceAmount.Value && validReversal;
+            if (!validPosting) complete = false;
+
+            if (posting.EventType == 35)
+            {
+                if (validPosting && netExpense == 0m) continue;
+                if (validPosting && posting.TailoringOrderId is int orderId
+                    && TryGetTailoringCost(netExpense, piecesByOrder[orderId], out var cost))
+                {
+                    fabric += netExpense;
+                    sewing += cost.Sewing;
+                    consumables += cost.Consumables;
+                    ironing += cost.Ironing;
+                    fixedOperating += cost.Fixed;
+                }
+                else
+                {
+                    other += netExpense;
+                    complete = false;
+                }
+            }
+            else if (posting.EventType == 11)
+            {
+                if (validPosting && netExpense == 0m) continue;
+                if (validPosting && posting.LocalQuantity is > 0m
+                    && TryReadCostSnapshot(posting.LocalSnapshot, true, out var cost))
+                {
+                    var quantity = posting.LocalQuantity.Value;
+                    var localFabric = RoundCost(cost.Fabric * quantity);
+                    var localSewing = RoundCost(cost.Sewing * quantity);
+                    var localConsumables = RoundCost(cost.Consumables * quantity);
+                    var localIroning = RoundCost(cost.Ironing * quantity);
+                    var localFixed = RoundCost(cost.Fixed * quantity);
+                    if (localFabric + localSewing + localConsumables + localIroning + localFixed == netExpense)
+                    {
+                        fabric += localFabric;
+                        sewing += localSewing;
+                        consumables += localConsumables;
+                        ironing += localIroning;
+                        fixedOperating += localFixed;
+                        continue;
+                    }
+                }
+                local += netExpense;
+            }
+            else
+            {
+                imported += netExpense;
+            }
+        }
+
+        var breakdown = new FinancialCostBreakdownDto(RoundCost(fabric), RoundCost(sewing), RoundCost(consumables), RoundCost(ironing), RoundCost(fixedOperating), local, imported, other);
+        return CalculateProfitLoss(revenue, expenses, postedExpenses, breakdown, complete);
+    }
+
+    private static bool TryGetTailoringCost(decimal postedFabric, IEnumerable<TailoringPiece> pieces, out CostSnapshot cost)
+    {
+        cost = new CostSnapshot(0m, 0m, 0m, 0m, 0m, 0m);
+        var orderPieces = pieces.ToArray();
+        if (orderPieces.Length == 0) return false;
+        var seenPieces = new HashSet<int>();
+        var activePieces = 0;
+        foreach (var item in orderPieces.GroupBy(piece => piece.OrderItemId))
+        {
+            var quantity = item.First().Quantity;
+            if (quantity <= 0 || item.Any(piece => piece.Quantity != quantity || piece.PieceId is null)
+                || item.Select(piece => piece.PieceId).Distinct().Count() != quantity) return false;
+            foreach (var piece in item)
+            {
+                if (!seenPieces.Add(piece.PieceId!.Value)) return false;
+                if (string.Equals(piece.Status, "Cancelled", StringComparison.OrdinalIgnoreCase)) continue;
+                if (string.IsNullOrWhiteSpace(piece.Status) || !piece.HasFabricSource
+                    || !TryReadCostSnapshot(piece.OriginalSnapshot, false, out var original)
+                    || !TryReadCostSnapshot(piece.ApprovedSnapshot, false, out var approved)
+                    || original != approved) return false;
+                cost = new CostSnapshot(cost.Fabric + original.Fabric, cost.Sewing + original.Sewing,
+                    cost.Consumables + original.Consumables, cost.Ironing + original.Ironing,
+                    cost.Fixed + original.Fixed, cost.Full + original.Full);
+                activePieces++;
+            }
+        }
+        return activePieces > 0 && RoundCost(cost.Fabric) == postedFabric;
+    }
+
+    private static bool TryReadCostSnapshot(string? json, bool local, out CostSnapshot cost)
+    {
+        cost = new CostSnapshot(0m, 0m, 0m, 0m, 0m, 0m);
+        if (string.IsNullOrWhiteSpace(json)) return false;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
+            if (local && (!root.TryGetProperty("_pricing", out root) || root.ValueKind != JsonValueKind.Object)) return false;
+            var prefix = local ? "fabricCostPerPiece" : "FabricCostPerPiece";
+            if (!TryReadCost(root, prefix, out var fabric)
+                || !TryReadCost(root, local ? "sewingCost" : "SewingCost", out var sewing)
+                || !TryReadCost(root, local ? "consumablesCost" : "ConsumablesCost", out var consumables)
+                || !TryReadCost(root, local ? "ironingAndPackagingCost" : "IroningAndPackagingCost", out var ironing)
+                || !TryReadCost(root, local ? "fixedOperatingCost" : "FixedOperatingCost", out var fixedOperating)
+                || !TryReadCost(root, local ? "fullCostPerPiece" : "FullCostPerPiece", out var full)
+                || Math.Abs(full - fabric - sewing - consumables - ironing - fixedOperating) > 0.00000001m) return false;
+            cost = new CostSnapshot(fabric, sewing, consumables, ironing, fixedOperating, full);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static bool TryReadCost(JsonElement element, string name, out decimal value)
+    {
+        value = 0m;
+        return element.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.Number
+            && property.TryGetDecimal(out value) && value >= 0m;
+    }
+
+    private static decimal RoundCost(decimal value) => decimal.Round(value, 2, MidpointRounding.AwayFromZero);
+
+    internal static FinancialProfitLossDto CalculateProfitLoss(decimal revenue, decimal expenses, decimal postedCostExpenses, FinancialCostBreakdownDto costBreakdown, bool isCostComplete)
+    {
+        ArgumentNullException.ThrowIfNull(costBreakdown);
+        var costOfGoodsSold = costBreakdown.Total;
+        var grossProfit = revenue - costOfGoodsSold;
+        var otherExpenses = expenses - postedCostExpenses;
+        return new FinancialProfitLossDto(revenue, expenses, costOfGoodsSold, grossProfit, grossProfit - otherExpenses)
+        {
+            CostBreakdown = costBreakdown,
+            OtherExpenses = otherExpenses,
+            IsCostComplete = isCostComplete
+        };
     }
 
     private static async Task<decimal> ReadDecimalAsync(SqlConnection connection, string sql, CancellationToken ct)

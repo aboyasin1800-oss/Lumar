@@ -3984,5 +3984,5 @@ class _ReprintFormData {
   final double? saleAmount;
   final String? paymentType;
   final int? cashAccountId;
-  final int? saleCustomerId;
+  final int? saleCustomerId;.
 }

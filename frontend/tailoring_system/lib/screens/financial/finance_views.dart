@@ -369,16 +369,7 @@ class _FinancialStatementsTabsState extends State<_FinancialStatementsTabs> {
                   const SizedBox(height: 8),
                   Expanded(
                       child: TabBarView(children: [
-                    _FinancialValueList(title: 'الأرباح والخسائر', values: [
-                      ('الإيرادات', statements.profitLoss.revenue),
-                      (
-                        'تكلفة البضاعة المباعة',
-                        statements.profitLoss.costOfGoodsSold
-                      ),
-                      ('إجمالي الربح', statements.profitLoss.grossProfit),
-                      ('المصروفات', statements.profitLoss.expenses),
-                      ('صافي الربح', statements.profitLoss.netProfit),
-                    ]),
+                    FinancialProfitLossStatement(profitLoss: statements.profitLoss),
                     _FinancialValueList(title: 'الميزانية العمومية', values: [
                       ('الأصول', statements.balanceSheet.assets),
                       ('الالتزامات', statements.balanceSheet.liabilities),
@@ -401,16 +392,65 @@ class _FinancialStatementsTabsState extends State<_FinancialStatementsTabs> {
       );
 }
 
+class FinancialProfitLossStatement extends StatelessWidget {
+  const FinancialProfitLossStatement({required this.profitLoss, super.key});
+
+  final FinancialProfitLoss profitLoss;
+
+  @override
+  Widget build(BuildContext context) {
+    final costs = profitLoss.costBreakdown;
+    return _FinancialValueList(
+      title: 'الأرباح والخسائر',
+      warning: profitLoss.isCostComplete
+          ? null
+          : costs == null
+              ? 'تفصيل التكلفة غير متاح في استجابة الخادم.'
+              : 'تكلفة المبيعات غير مكتملة؛ صافي الربح مبني على التكلفة المثبتة فقط.',
+      values: [
+        ('الإيرادات', profitLoss.revenue),
+        if (costs != null) ...[
+          ('القماش', costs.fabric),
+          ('الخياطة', costs.sewing),
+          ('المستهلكات', costs.consumables),
+          ('الكي والتغليف', costs.ironingAndPackaging),
+          ('التشغيل الثابت', costs.fixedOperating),
+          ('تكلفة الجاهز المصنّع المبيع، غير مفصّلة', costs.localReadyMade),
+          ('تكلفة المنتجات المستوردة المباعة', costs.importedReadyMade),
+          if (costs.other != 0) ('تكاليف مبيعات أخرى مثبتة', costs.other),
+        ],
+        ('إجمالي تكلفة المبيعات', profitLoss.costOfGoodsSold),
+        ('إجمالي الربح', profitLoss.grossProfit),
+        if (profitLoss.otherExpenses case final otherExpenses?)
+          ('المصروفات الأخرى', otherExpenses)
+        else
+          ('المصروفات', profitLoss.expenses),
+        ('صافي الربح', profitLoss.netProfit),
+      ],
+    );
+  }
+}
+
 class _FinancialValueList extends StatelessWidget {
-  const _FinancialValueList({required this.title, required this.values});
+  const _FinancialValueList({required this.title, required this.values, this.warning});
   final String title;
   final List<(String, double)> values;
+  final String? warning;
 
   @override
   Widget build(BuildContext context) => ListView(
         children: [
           Text(title, style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 8),
+          if (warning case final message?)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Icon(Icons.info_outline, color: Theme.of(context).colorScheme.error),
+                const SizedBox(width: 8),
+                Expanded(child: Text(message)),
+              ]),
+            ),
           ...values.map((entry) => Card(
                 child: ListTile(
                   title: Text(entry.$1),

@@ -228,20 +228,48 @@ class FinancialCashFlow {
 	final bool isAccountingComplete;
 }
 
+class FinancialCostBreakdown {
+	const FinancialCostBreakdown({required this.fabric, required this.sewing, required this.consumables, required this.ironingAndPackaging, required this.fixedOperating, required this.localReadyMade, required this.importedReadyMade, required this.other});
+	factory FinancialCostBreakdown.fromJson(JsonMap json) => FinancialCostBreakdown(
+				fabric: _amount(json, 'fabric'),
+				sewing: _amount(json, 'sewing'),
+				consumables: _amount(json, 'consumables'),
+				ironingAndPackaging: _amount(json, 'ironingAndPackaging'),
+				fixedOperating: _amount(json, 'fixedOperating'),
+				localReadyMade: _amount(json, 'localReadyMade'),
+				importedReadyMade: _amount(json, 'importedReadyMade'),
+				other: _amount(json, 'other'),
+			);
+	final double fabric;
+	final double sewing;
+	final double consumables;
+	final double ironingAndPackaging;
+	final double fixedOperating;
+	final double localReadyMade;
+	final double importedReadyMade;
+	final double other;
+}
+
 class FinancialProfitLoss {
-	const FinancialProfitLoss({required this.revenue, required this.expenses, required this.costOfGoodsSold, required this.grossProfit, required this.netProfit});
+	const FinancialProfitLoss({required this.revenue, required this.expenses, required this.costOfGoodsSold, required this.grossProfit, required this.netProfit, this.otherExpenses, this.costBreakdown, this.isCostComplete = false});
 	factory FinancialProfitLoss.fromJson(JsonMap json) => FinancialProfitLoss(
 				revenue: _amount(json, 'revenue'),
 				expenses: _amount(json, 'expenses'),
 				costOfGoodsSold: _amount(json, 'costOfGoodsSold'),
 				grossProfit: _amount(json, 'grossProfit'),
 				netProfit: _amount(json, 'netProfit'),
+				otherExpenses: (json['otherExpenses'] as num?)?.toDouble(),
+				costBreakdown: json['costBreakdown'] == null ? null : FinancialCostBreakdown.fromJson(json['costBreakdown'] as JsonMap),
+				isCostComplete: json['isCostComplete'] == true,
 			);
 	final double revenue;
 	final double expenses;
 	final double costOfGoodsSold;
 	final double grossProfit;
 	final double netProfit;
+	final double? otherExpenses;
+	final FinancialCostBreakdown? costBreakdown;
+	final bool isCostComplete;
 }
 
 class FinanceCustomerMetric {

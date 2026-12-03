@@ -13,7 +13,16 @@ public sealed record FinancialReconciliationDto(int FinancialTransactions, int J
 public sealed record FinancialStatementsDto(FinancialBalanceSheetDto BalanceSheet, FinancialCashFlowDto CashFlow, FinancialProfitLossDto ProfitLoss);
 public sealed record FinancialBalanceSheetDto(decimal Assets, decimal Liabilities, decimal AccountsReceivable, decimal AccountsPayable, decimal InventoryValue, decimal Equity, decimal OpenOrdersRemaining = 0m);
 public sealed record FinancialCashFlowDto(decimal CustomerCollections, decimal CustomerAdvances, decimal Refunds, decimal NetCashPosition, decimal NetCashMovement, decimal GeneralLedgerCashBalance, decimal CashDifference, bool IsAccountingComplete);
-public sealed record FinancialProfitLossDto(decimal Revenue, decimal Expenses, decimal CostOfGoodsSold, decimal GrossProfit, decimal NetProfit);
+public sealed record FinancialCostBreakdownDto(decimal Fabric, decimal Sewing, decimal Consumables, decimal IroningAndPackaging, decimal FixedOperating, decimal LocalReadyMade, decimal ImportedReadyMade, decimal Other)
+{
+	public decimal Total => Fabric + Sewing + Consumables + IroningAndPackaging + FixedOperating + LocalReadyMade + ImportedReadyMade + Other;
+}
+public sealed record FinancialProfitLossDto(decimal Revenue, decimal Expenses, decimal CostOfGoodsSold, decimal GrossProfit, decimal NetProfit)
+{
+	public FinancialCostBreakdownDto CostBreakdown { get; init; } = new(0m, 0m, 0m, 0m, 0m, 0m, 0m, 0m);
+	public decimal OtherExpenses { get; init; } = Expenses - CostOfGoodsSold;
+	public bool IsCostComplete { get; init; }
+}
 public sealed record FinanceCustomerMetricDto(int CustomerId, string CustomerCode, string CustomerName, decimal Amount);
 public sealed record FinancialActivityDto(int FinancialTransactionId, string ReferenceNumber, string TransactionType, decimal Amount, string? Description, DateTime CreatedAt);
 public sealed record FinancialDashboardDto(decimal Revenue, decimal Collections, decimal Receivables, decimal CashBalance, int JournalEntries, int FinancialTransactions, int FinancialCustomers, decimal DailyRevenue, decimal MonthlyRevenue, IReadOnlyList<FinanceCustomerMetricDto> TopDebtors, IReadOnlyList<FinanceCustomerMetricDto> TopCollections, IReadOnlyList<FinancialActivityDto> RecentActivities);
