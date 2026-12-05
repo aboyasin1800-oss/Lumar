@@ -5,7 +5,7 @@ SELECT fk.name AS foreign_key_name,
        COL_NAME(fkc.parent_object_id, fkc.parent_column_id) AS child_column,
        OBJECT_NAME(fk.referenced_object_id) AS parent_table,
        COL_NAME(fkc.referenced_object_id, fkc.referenced_column_id) AS parent_column,
-       c.is_nullable AS child_column_is_nullable,
+       CASE WHEN c.is_nullable=1 THEN 1 ELSE 0 END AS child_column_is_nullable,
        CASE WHEN EXISTS (
            SELECT 1
            FROM sys.check_constraints cc

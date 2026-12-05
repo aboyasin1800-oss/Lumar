@@ -24,4 +24,20 @@ public sealed class DatabaseStartupGuardTests
 
         Assert.False(result);
     }
+
+    [Fact]
+    public void IsApprovedProductionDatabase_AcceptsLumarErpOnly()
+    {
+        Assert.True(DatabaseStartupGuard.IsApprovedProductionDatabase(
+            "Server=127.0.0.1,1433;Database=LUMAR_ERP;User ID=lumar_backend;Password=test-only;Encrypt=Mandatory;TrustServerCertificate=True;"));
+        Assert.False(DatabaseStartupGuard.IsApprovedProductionDatabase(
+            "Server=127.0.0.1,1433;Database=LUMAR_ERP_ES_VALIDATION_R3;User ID=lumar_backend;Password=test-only;"));
+    }
+
+    [Fact]
+    public void IsApprovedProductionDatabase_RejectsMissingConnection()
+    {
+        Assert.False(DatabaseStartupGuard.IsApprovedProductionDatabase(null));
+        Assert.False(DatabaseStartupGuard.IsApprovedProductionDatabase(string.Empty));
+    }
 }

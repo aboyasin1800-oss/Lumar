@@ -75,6 +75,7 @@ public sealed class SettingsService : ISettingsService
     private readonly int _configuredResetTimeoutSeconds;
     private readonly bool _liveMode;
     private readonly bool _testOverride;
+    private readonly IConfiguration? _configuration;
 
     public SettingsService(
         ISettingsRepository r,
@@ -94,6 +95,7 @@ public sealed class SettingsService : ISettingsService
             processStarter,
             resetTimeout)
     {
+        _configuration = configuration;
     }
 
     internal SettingsService(
@@ -120,6 +122,7 @@ public sealed class SettingsService : ISettingsService
         _liveMode = runtimeConfiguration.LiveMode;
         _testOverride = runtimeConfiguration.TestOverride;
         _resetTimeout = resetTimeout ?? TimeSpan.FromSeconds(Math.Max(ResetRuntimeConfiguration.MinimumApprovedResetTimeoutSeconds, runtimeConfiguration.ConfiguredTimeoutSeconds));
+        _configuration = null;
     }
 
     public static SettingsService CreateForLive(
@@ -248,6 +251,30 @@ public sealed class SettingsService : ISettingsService
     public async Task<TestDataResetExecutionResultDto> ExecuteTestDataResetAsync(CancellationToken c)
     {
         var correlationId = ResolveCorrelationId();
+        if (IsProductionResetDisabled())
+        {
+            return new TestDataResetExecutionResultDto(
+                false,
+                "Test data reset is disabled in Production.",
+                ApprovedDatabaseName,
+                "Production reset denied before process start.",
+                FailureStage: "CONFIGURATION",
+                FailureCode: "TEST_DATA_RESET_DISABLED_IN_PRODUCTION",
+                CorrelationId: correlationId,
+                TimestampUtc: DateTimeOffset.UtcNow);
+        }
+        if (IsProductionResetDisabled())
+        {
+            return new TestDataResetExecutionResultDto(
+                false,
+                "Test data reset is disabled in Production.",
+                ApprovedDatabaseName,
+                "Production reset denied before process start.",
+                FailureStage: "CONFIGURATION",
+                FailureCode: "TEST_DATA_RESET_DISABLED_IN_PRODUCTION",
+                CorrelationId: correlationId,
+                TimestampUtc: DateTimeOffset.UtcNow);
+        }
         var timestampUtc = DateTimeOffset.UtcNow;
         var requestReceivedAt = DateTimeOffset.UtcNow;
         var scriptPath = ResolveResetScriptPath();
@@ -376,6 +403,46 @@ public sealed class SettingsService : ISettingsService
     public async Task<TestDataResetReadinessResultDto> GetTestDataResetReadinessAsync(CancellationToken c)
     {
         var correlationId = ResolveCorrelationId();
+        if (IsProductionResetDisabled())
+        {
+            return new TestDataResetReadinessResultDto(
+                Success: false,
+                DatabaseName: ApprovedDatabaseName,
+                ScriptPath: string.Empty,
+                WorkingDirectory: string.Empty,
+                ManifestPath: string.Empty,
+                DependencyGraphPath: string.Empty,
+                ExitCode: 1,
+                ConfiguredTimeoutSeconds: _configuredResetTimeoutSeconds,
+                LiveMode: _liveMode,
+                TestOverride: _testOverride,
+                StdOutSummary: string.Empty,
+                StdErrSummary: "Test data reset is disabled in Production.",
+                FailureStage: "CONFIGURATION",
+                FailureCode: "TEST_DATA_RESET_DISABLED_IN_PRODUCTION",
+                CorrelationId: correlationId,
+                TimestampUtc: DateTimeOffset.UtcNow);
+        }
+        if (IsProductionResetDisabled())
+        {
+            return new TestDataResetReadinessResultDto(
+                Success: false,
+                DatabaseName: ApprovedDatabaseName,
+                ScriptPath: string.Empty,
+                WorkingDirectory: string.Empty,
+                ManifestPath: string.Empty,
+                DependencyGraphPath: string.Empty,
+                ExitCode: 1,
+                ConfiguredTimeoutSeconds: _configuredResetTimeoutSeconds,
+                LiveMode: _liveMode,
+                TestOverride: _testOverride,
+                StdOutSummary: string.Empty,
+                StdErrSummary: "Test data reset is disabled in Production.",
+                FailureStage: "CONFIGURATION",
+                FailureCode: "TEST_DATA_RESET_DISABLED_IN_PRODUCTION",
+                CorrelationId: correlationId,
+                TimestampUtc: DateTimeOffset.UtcNow);
+        }
         var timestampUtc = DateTimeOffset.UtcNow;
         var scriptPath = ResolveResetScriptPath();
         if (string.IsNullOrWhiteSpace(scriptPath))
@@ -820,6 +887,19 @@ public sealed class SettingsService : ISettingsService
             .Replace("Password", "[redacted]")
             .Replace("Token", "[redacted]")
             .Replace("ConnectionString", "[redacted]");
+    }
+
+    private bool IsProductionResetDisabled()
+    {
+        var environment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")
+            ?? Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT");
+        if (!string.Equals(environment, "Production", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var enabled = _configuration?.GetValue<bool?>("TestDataReset:Enabled");
+        return enabled != true || _testOverride || !_runtimeConfiguration.IsSafeForLiveR3;
     }
 
     private static string ResolveResetScriptPath()

@@ -111,22 +111,47 @@ function Assert-AuthorizedTarget {
 function Assert-ManifestConsistency {
     param(
         [System.Collections.IEnumerable]$ManifestRows,
-        [System.Collections.IEnumerable]$DependencyRows
+        [System.Collections.IEnumerable]$DependencyRows,
+        [string]$Server,
+        [string]$Database
     )
 
     $tableNames = @($ManifestRows | ForEach-Object { $_.table_name })
-    if ($tableNames.Count -ne 181) {
-        throw "Manifest table count mismatch. Expected 181 user tables, found $($tableNames.Count)."
-    }
 
     $dups = $tableNames | Group-Object | Where-Object { $_.Count -gt 1 }
     if ($dups) {
         throw "Duplicate table names in manifest: $($dups.Name -join ', ')"
     }
 
-    $fkCount = @($DependencyRows).Count
-    if ($fkCount -ne 307) {
-        throw "Dependency graph count mismatch. Expected 307 FKs, found $fkCount."
+    $liveTableOutput = Invoke-SqlQuery -Query "SET NOCOUNT ON; SELECT t.name FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id WHERE s.name=N'dbo' ORDER BY t.name;" -Server $Server -Database $Database
+    $liveTableNames = @($liveTableOutput | ForEach-Object { [string]$_ } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $liveTableCount = $liveTableNames.Count
+
+    if ($tableNames.Count -ne $liveTableCount) {
+        throw "Manifest table count mismatch. Manifest has $($tableNames.Count) user tables, live database has $liveTableCount."
+    }
+
+    $missingLiveTables = @($liveTableNames | Where-Object { $_ -notin $tableNames })
+    $missingManifestTables = @($tableNames | Where-Object { $_ -notin $liveTableNames })
+    if ($missingLiveTables.Count -gt 0 -or $missingManifestTables.Count -gt 0) {
+        throw "Manifest/live table classification mismatch. Unclassified live tables: $($missingLiveTables -join ', '); missing live tables: $($missingManifestTables -join ', ')."
+    }
+
+    $liveDependencyOutput = Invoke-SqlQuery -Query "SET NOCOUNT ON; SELECT CONVERT(nvarchar(128),fk.name) COLLATE Latin1_General_CI_AS + N'|' COLLATE Latin1_General_CI_AS + CONVERT(nvarchar(128),SCHEMA_NAME(fk.schema_id)) COLLATE Latin1_General_CI_AS + N'|' COLLATE Latin1_General_CI_AS + CONVERT(nvarchar(128),OBJECT_NAME(fk.parent_object_id)) COLLATE Latin1_General_CI_AS + N'|' COLLATE Latin1_General_CI_AS + CONVERT(nvarchar(128),COL_NAME(fkc.parent_object_id,fkc.parent_column_id)) COLLATE Latin1_General_CI_AS + N'|' COLLATE Latin1_General_CI_AS + CONVERT(nvarchar(128),OBJECT_NAME(fk.referenced_object_id)) COLLATE Latin1_General_CI_AS + N'|' COLLATE Latin1_General_CI_AS + CONVERT(nvarchar(128),COL_NAME(fkc.referenced_object_id,fkc.referenced_column_id)) COLLATE Latin1_General_CI_AS + N'|' COLLATE Latin1_General_CI_AS + CONVERT(nvarchar(128),fk.delete_referential_action_desc) COLLATE Latin1_General_CI_AS FROM sys.foreign_keys fk JOIN sys.foreign_key_columns fkc ON fk.object_id=fkc.constraint_object_id ORDER BY fk.name,fkc.constraint_column_id;" -Server $Server -Database $Database
+    $liveDependencyKeys = @($liveDependencyOutput | ForEach-Object { [string]$_ } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+
+    $dependencyKeys = @($DependencyRows | ForEach-Object {
+        "$($_.foreign_key_name)|$($_.schema_name)|$($_.child_table)|$($_.child_column)|$($_.parent_table)|$($_.parent_column)|$($_.delete_referential_action)"
+    })
+
+    if (@($DependencyRows).Count -ne $liveDependencyKeys.Count) {
+        throw "Dependency graph count mismatch. Graph has $(@($DependencyRows).Count) rows, live database has $($liveDependencyKeys.Count)."
+    }
+
+    $missingDependencies = @($liveDependencyKeys | Where-Object { $_ -notin $dependencyKeys })
+    $extraDependencies = @($dependencyKeys | Where-Object { $_ -notin $liveDependencyKeys })
+    if ($missingDependencies.Count -gt 0 -or $extraDependencies.Count -gt 0) {
+        throw "Dependency graph mismatch. Missing live dependencies: $($missingDependencies -join '; '); extra graph dependencies: $($extraDependencies -join '; ')."
     }
 
     $pure = @($ManifestRows | Where-Object { $_.current_state_role -eq 'PURE_OPERATIONAL' })
@@ -360,7 +385,22 @@ function Build-DatabaseAssertionsSql {
     )
 
     $statements = @()
-    foreach ($row in @($ManifestRows | Where-Object { $_.current_state_role -eq 'PRESERVE_BASELINE' })) {
+
+    $auditBaselineValidation = @"
+IF (SELECT COUNT_BIG(*) FROM dbo.PricingAuditLogs) < (SELECT COUNT_BIG(*) FROM #ProtectedPricingAuditLogs)
+    THROW 51001, 'Protected PricingAuditLogs history was reduced.', 1;
+IF EXISTS (
+    SELECT PricingAuditLogId,RowHash FROM #ProtectedPricingAuditLogs
+    EXCEPT
+    SELECT PricingAuditLogId,
+           HASHBYTES('SHA2_256', CONCAT(CAST(PricingAuditLogId AS nvarchar(19)),N'|',ISNULL(EntityType,N''),N'|',ISNULL(EntityId,N''),N'|',ISNULL(Action,N''),N'|',ISNULL(BeforeJson,N''),N'|',ISNULL(AfterJson,N''),N'|',ISNULL(Reason,N''),N'|',ISNULL(PerformedBy,N''),N'|',CONVERT(nvarchar(34),PerformedAt,127)))
+    FROM dbo.PricingAuditLogs
+)
+    THROW 51001, 'Protected PricingAuditLogs history was modified or deleted.', 1;
+"@
+    $statements += $auditBaselineValidation
+
+    foreach ($row in @($ManifestRows | Where-Object { $_.current_state_role -eq 'PRESERVE_BASELINE' -and $_.table_name -ne 'PricingAuditLogs' })) {
         $expected = [long]$row.current_row_count
         $table = $row.table_name
         $statements += "IF (SELECT COUNT_BIG(*) FROM [dbo].[$table]) <> $expected THROW 51001, 'Protected baseline count changed for $table.', 1;"
@@ -418,7 +458,7 @@ function Get-OperationalTableCount {
 Assert-AuthorizedTarget -TargetDb $Database -AllowTestClone:$AllowTestClone
 $manifestRows = Get-ManifestData -Path $ManifestPath
 $dependencyRows = Get-ManifestData -Path $DependencyPath
-Assert-ManifestConsistency -ManifestRows $manifestRows -DependencyRows $dependencyRows
+Assert-ManifestConsistency -ManifestRows $manifestRows -DependencyRows $dependencyRows -Server $Server -Database $Database
 
 $pureRows = @($manifestRows | Where-Object { $_.current_state_role -eq 'PURE_OPERATIONAL' })
 $preserveRows = @($manifestRows | Where-Object { $_.current_state_role -eq 'PRESERVE_BASELINE' })
@@ -489,6 +529,12 @@ if ($Mode -eq 'Verify') {
 
     $protectedMismatches = @()
     foreach ($row in $preserveRows) {
+        if ($row.table_name -eq 'PricingAuditLogs') {
+            $actual = Get-CurrentTableCount -Server $Server -Database $Database -Schema 'dbo' -Table $row.table_name
+            $minimum = [long]$row.current_row_count
+            if ($actual -lt $minimum) { $protectedMismatches += "$($row.table_name):$actual/$minimum(minimum)" }
+            continue
+        }
         $actual = Get-CurrentTableCount -Server $Server -Database $Database -Schema 'dbo' -Table $row.table_name
         $expected = [long]$row.current_row_count
         if ($actual -ne $expected) { $protectedMismatches += "$($row.table_name):$actual/$expected" }
@@ -547,6 +593,10 @@ SET ANSI_WARNINGS ON;
 SET XACT_ABORT ON;
 BEGIN TRY
     BEGIN TRANSACTION;
+    SELECT PricingAuditLogId,
+           HASHBYTES('SHA2_256', CONCAT(CAST(PricingAuditLogId AS nvarchar(19)),N'|',ISNULL(EntityType,N''),N'|',ISNULL(EntityId,N''),N'|',ISNULL(Action,N''),N'|',ISNULL(BeforeJson,N''),N'|',ISNULL(AfterJson,N''),N'|',ISNULL(Reason,N''),N'|',ISNULL(PerformedBy,N''),N'|',CONVERT(nvarchar(34),PerformedAt,127))) AS RowHash
+    INTO #ProtectedPricingAuditLogs
+    FROM dbo.PricingAuditLogs;
     $($preflightAssertions -join "`n    ")
     $($deleteSql -join "`n")
     $($postDeleteAssertions -join "`n    ")

@@ -11,7 +11,14 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
-DatabaseStartupGuard.EnsureApprovedDevelopmentDatabase(builder.Configuration);
+if (builder.Environment.IsProduction())
+{
+    DatabaseStartupGuard.EnsureApprovedProductionDatabase(builder.Configuration);
+}
+else
+{
+    DatabaseStartupGuard.EnsureApprovedDevelopmentDatabase(builder.Configuration);
+}
 
 builder.Services.AddControllers(options => options.Filters.Add<GlobalApiErrorResultFilter>());
 builder.Services.AddHttpContextAccessor();
@@ -20,6 +27,7 @@ builder.Services.AddSwaggerGen(options => options.CustomSchemaIds(type => type.F
 builder.Services.Configure<DatabaseOptions>(builder.Configuration.GetSection(DatabaseOptions.SectionName));
 builder.Services.Configure<Es7OperationalTestModeOptions>(builder.Configuration.GetSection(Es7OperationalTestModeOptions.SectionName));
 builder.Services.Configure<WhatsAppOptions>(builder.Configuration.GetSection(WhatsAppOptions.SectionName));
+var workerOptions = ProductionWorkerOptions.Resolve(builder.Configuration, builder.Environment.IsProduction());
 builder.Services.Configure<CampaignMediaOptions>(builder.Configuration.GetSection(CampaignMediaOptions.SectionName));
 builder.Services.Configure<FirebasePushOptions>(options =>
 {
@@ -42,7 +50,9 @@ builder.Services.Configure<FirebasePushOptions>(options =>
 
 var dataProtectionKeysPath = Environment.GetEnvironmentVariable("LUMAR_ERP_API_V2_DATA_PROTECTION_KEYS_PATH");
 var resolvedKeysPath = string.IsNullOrWhiteSpace(dataProtectionKeysPath)
-    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LUMAR_ERP_API_V2", "DataProtection-Keys")
+    ? (builder.Environment.IsProduction()
+        ? builder.Configuration["LumarPaths:DataProtectionKeys"] ?? "/var/lib/lumar/backend/data-protection"
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LUMAR_ERP_API_V2", "DataProtection-Keys"))
     : dataProtectionKeysPath;
 
 builder.Services.AddDataProtection()
@@ -52,8 +62,12 @@ builder.Services.AddDataProtection()
 builder.Services.AddSingleton<Es7OperationalTestMode>();
 builder.Services.AddSingleton<ReadOnlySqlConnectionFactory>();
 builder.Services.AddSingleton<OperationalSqlConnectionFactory>();
+var campaignMediaRoot = Environment.GetEnvironmentVariable("LUMAR_CAMPAIGN_MEDIA_ROOT")
+    ?? (builder.Environment.IsProduction()
+        ? builder.Configuration["CampaignMedia:RootPath"] ?? "/var/lib/lumar/backend/campaign-media"
+        : Path.Combine(Environment.CurrentDirectory, "wwwroot", "campaign-media"));
 builder.Services.AddSingleton<CampaignMediaStorageService>(_ => new CampaignMediaStorageService(
-    Path.Combine(Environment.CurrentDirectory, "wwwroot", "campaign-media"),
+    campaignMediaRoot,
     null,
     builder.Configuration["CampaignMedia:PublicBaseUrl"] ??
     Environment.GetEnvironmentVariable("LUMAR_CAMPAIGN_MEDIA_PUBLIC_BASE_URL") ??
@@ -105,10 +119,15 @@ builder.Services.AddScoped<ILoyaltyService, LoyaltyService>();
 builder.Services.AddScoped<ILoyaltyAccountLifecycleService, LoyaltyAccountLifecycleService>();
 builder.Services.AddScoped<IVipLevelEvaluationService, VipLevelEvaluationService>();
 builder.Services.AddHttpClient();
-builder.Services.AddHostedService<LoyaltyFreezeBackgroundService>();
-var localWhatsAppLifecycle = LocalWhatsAppFoundationRegistration.ResolveGatewayLifecycle(
-    builder.Configuration,
-    OperatingSystem.IsWindows());
+if (workerOptions.LoyaltyFreezeEnabled)
+{
+    builder.Services.AddHostedService<LoyaltyFreezeBackgroundService>();
+}
+var localWhatsAppLifecycle = builder.Environment.IsProduction()
+    ? LocalWhatsAppGatewayLifecycle.ExternalService
+    : LocalWhatsAppFoundationRegistration.ResolveGatewayLifecycle(
+        builder.Configuration,
+        OperatingSystem.IsWindows());
 if (localWhatsAppLifecycle == LocalWhatsAppGatewayLifecycle.WindowsManaged)
 {
     builder.Services.AddHostedService<LocalWhatsAppGatewayProcessHost>();
@@ -168,9 +187,15 @@ builder.Services.AddScoped<Es7OperationalAudit>();
 builder.Services.AddScoped<ISupplierFinancialWorkflowCoordinator, SupplierFinancialWorkflowCoordinator>();
 builder.Services.AddScoped<IGoodsReceiptWorkflowCoordinator, GoodsReceiptWorkflowCoordinator>();
 builder.Services.AddScoped<IOrderLoyaltyIntegrationService, OrderLoyaltyIntegrationService>();
-builder.Services.AddHostedService<OutboundMessageBackgroundService>();
+if (workerOptions.OutboundMessagesEnabled)
+{
+    builder.Services.AddHostedService<OutboundMessageBackgroundService>();
+}
 builder.Services.AddSingleton<IHijriDateProvider, HijriDateProvider>();
-builder.Services.AddHostedService<FridayGreetingBackgroundService>();
+if (workerOptions.FridayGreetingEnabled)
+{
+    builder.Services.AddHostedService<FridayGreetingBackgroundService>();
+}
 builder.Services.AddScoped<IOutboundMessageDispatcher, OutboundMessageDispatcher>();
 builder.Services.AddScoped<IOutboundMessageChannel, InAppMessageChannel>();
 builder.Services.AddScoped<IOutboundMessageChannel, WhatsAppCloudMessageChannel>();
@@ -186,8 +211,11 @@ app.UseStaticFiles();
 app.UseMiddleware<SafeRequestCaptureMiddleware>();
 app.UseRouting();
 app.UseMiddleware<GlobalExceptionHandlingMiddleware>();
-app.UseSwagger();
-app.UseSwaggerUI();
+if (!builder.Environment.IsProduction())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
 app.MapControllers();
 app.MapGet("/health", () => Results.Ok(new
 {

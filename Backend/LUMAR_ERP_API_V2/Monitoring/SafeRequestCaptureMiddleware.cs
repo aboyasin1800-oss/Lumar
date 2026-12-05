@@ -5,15 +5,33 @@ namespace LUMAR_ERP_API_V2.Monitoring;
 public sealed class SafeRequestCaptureMiddleware(RequestDelegate next)
 {
     private const int LogWriteTimeoutMs = 5000;
-    private static readonly string LogDirectory = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "LUMAR_ERP_API_V2");
+    private static readonly string LogDirectory = ResolveLogDirectory();
 
     private static readonly string LogPath = Path.Combine(LogDirectory, "safe-live-monitor.log");
     private static readonly string LogMutexName = OperatingSystem.IsWindows()
         ? "Global\\LUMAR_ERP_API_V2_SafeRequestCapture"
         : "LUMAR_ERP_API_V2_SafeRequestCapture";
     private static readonly Mutex LogWriteMutex = new(false, LogMutexName);
+
+    private static string ResolveLogDirectory()
+    {
+        var configured = Environment.GetEnvironmentVariable("LUMAR_ERP_API_V2_APPLICATION_LOG_PATH");
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            return configured;
+        }
+
+        var environment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")
+            ?? Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT");
+        if (string.Equals(environment, "Production", StringComparison.OrdinalIgnoreCase))
+        {
+            return "/var/log/lumar/backend";
+        }
+
+        return Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "LUMAR_ERP_API_V2");
+    }
 
     public async Task InvokeAsync(HttpContext context)
     {
