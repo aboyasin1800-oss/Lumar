@@ -96,3 +96,9 @@ tempfile_*.txt
 *.temp
 Backend/R3_PROOF_*.txt
 Backend/R3_SAFE_ZERO_OPERATIONAL_RESET.before_order_69.ps1
+
+# Local SQL proof databases and isolated validation files
+SQLData/
+SQLLogs/
+**/LUMAR_ERP_ES_VALIDATION_R3_RESET_PROOF.bak
+
