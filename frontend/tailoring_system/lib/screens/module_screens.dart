@@ -60,6 +60,7 @@ Widget screenForIndex(
   if (index == 10) return const EmployeesScreen(initialTab: 3);
   if (index == 12) return FinancialScreen(auth: auth);
   if (index == 41) return const OperatingExpensesScreen();
+
   if (index == 13) return const PricingScreen();
   if (index == 14) return const LoyaltyDashboardScreen();
   if (index == 15) return const MessagesScreen();

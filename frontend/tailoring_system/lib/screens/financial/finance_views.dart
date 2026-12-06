@@ -1377,6 +1377,7 @@ class _FixedAssetsTabState extends State<_FixedAssetsTab> {
                 ),
               );
             }
+
             final assets = snapshot.data ?? const <FixedAsset>[];
             if (assets.isEmpty) {
               return const Center(child: Text('لا توجد أصول ثابتة مسجلة بعد.'));
@@ -2819,6 +2820,7 @@ class _EmployeeExpenseShortcutTabState
 
   Future<void> save() async {
     final id = selectedEmployee?.id ?? 0;
+
     final value = double.tryParse(amount.text.trim()) ?? 0;
     final cashId = int.tryParse(cashAccountId.text.trim()) ?? 0;
     if (id <= 0 || value <= 0 || cashId <= 0) {
