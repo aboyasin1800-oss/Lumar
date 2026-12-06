@@ -7,7 +7,7 @@ public enum SupplierPaymentKind { Immediate, Later, Advance }
 
 public sealed record SupplierFinancialInvoiceRequest(
     int SupplierId, string InvoiceNumber, DateOnly InvoiceDate, DateOnly DueDate, decimal Amount,
-    string? Notes, Guid SourceOperationId, string CreatedBy, string CurrencyCode = "YER", int? PurchaseOrderId = null);
+    string? Notes, Guid SourceOperationId, string CreatedBy, string CurrencyCode = "YER", int? PurchaseOrderId = null, byte AccountingEventType = 28);
 
 public sealed record SupplierFinancialPaymentRequest(
     int SupplierId, int? SupplierInvoiceId, decimal Amount, DateOnly PaymentDate, int CashAccountId,
@@ -38,7 +38,7 @@ public sealed class SupplierFinancialRuntime
                 "SupplierInvoice", invoiceId, request.SourceOperationId, request.InvoiceNumber, request.CreatedBy), cancellationToken);
         Console.WriteLine($"SUPPLIER_INVOICE_TRACE: runtime.CreateInvoiceAsync ledgerEntryId={ledger.EntryId}");
         var posting = await FoundationPostingGateway.PostAsync(connection, transaction,
-            new FoundationPostingRequest(28, request.Amount, "SupplierInvoice", invoiceId, request.SourceOperationId,
+            new FoundationPostingRequest(request.AccountingEventType, request.Amount, "SupplierInvoice", invoiceId, request.SourceOperationId,
                 request.InvoiceNumber, "Supplier invoice", request.CreatedBy, null, "Supplier", request.SupplierId, request.CurrencyCode), cancellationToken);
         Console.WriteLine($"SUPPLIER_INVOICE_TRACE: runtime.CreateInvoiceAsync postingEventId={posting.AccountingEventId}");
         await InsertFinancialInvoiceAsync(connection, transaction, invoiceId, request.SourceOperationId, posting.AccountingEventId, request.CreatedBy, cancellationToken);
@@ -149,8 +149,24 @@ public sealed class SupplierFinancialRuntime
         var original = await ReadInvoiceForReversalAsync(connection, transaction, supplierInvoiceId, cancellationToken);
         var reversal = await FoundationPostingGateway.ReverseAsync(connection, transaction, original.EventId, sourceOperationId, referenceNumber, reason, reversedBy, cancellationToken);
         await _ledgerWriter.PostAsync(connection, transaction, original.SupplierId, new LedgerEntryRequest("Reversal", original.Amount, -original.Amount, DateTime.UtcNow, original.InvoiceDate, "SupplierInvoice", supplierInvoiceId, sourceOperationId, referenceNumber, reversedBy, original.LedgerEntryId, reason, reversedBy, DateTime.UtcNow), cancellationToken);
-        await using var update = new SqlCommand("UPDATE dbo.SupplierFinancialInvoices SET Status=N'Reversed' WHERE SupplierInvoiceId=@invoiceId; UPDATE dbo.SupplierInvoiceLines SET Status=N'Reversed' WHERE SupplierInvoiceId=@invoiceId AND Status=N'Posted';", connection, transaction);
-        update.Parameters.AddWithValue("@invoiceId", supplierInvoiceId); await update.ExecuteNonQueryAsync(cancellationToken);
+        await using var update = new SqlCommand("""
+            UPDATE dbo.SupplierFinancialInvoices SET Status=N'Reversed' WHERE SupplierInvoiceId=@invoiceId;
+            UPDATE dbo.SupplierInvoiceLines SET Status=N'Reversed' WHERE SupplierInvoiceId=@invoiceId AND Status=N'Posted';
+            IF OBJECT_ID(N'dbo.FixedAssets', N'U') IS NOT NULL
+            BEGIN
+                UPDATE dbo.FixedAssets
+                SET Status=N'Reversed', ReversedAt=SYSUTCDATETIME(), ReversalReason=@reason,
+                    ReversedBy=@reversedBy, ReversalAccountingEventId=@reversalEventId,
+                    ReversalSourceOperationId=@sourceOperationId
+                WHERE SupplierInvoiceId=@invoiceId AND Status=N'Active';
+            END;
+            """, connection, transaction);
+        update.Parameters.AddWithValue("@invoiceId", supplierInvoiceId);
+        update.Parameters.AddWithValue("@reason", reason);
+        update.Parameters.AddWithValue("@reversedBy", reversedBy);
+        update.Parameters.AddWithValue("@reversalEventId", reversal.AccountingEventId);
+        update.Parameters.AddWithValue("@sourceOperationId", sourceOperationId);
+        await update.ExecuteNonQueryAsync(cancellationToken);
         return reversal.AccountingEventId;
     }
 

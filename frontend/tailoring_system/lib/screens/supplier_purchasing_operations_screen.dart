@@ -176,7 +176,11 @@ class SupplierPurchasingOperationsScreen extends StatefulWidget {
     final productTypeOk = !isImported || productTypeText.trim().isNotEmpty;
     final unitOk = !isImported || isImportedUnitApproved(unitCodeText.trim());
 
-    if (!hasName || quantity == null || quantity <= 0 || cost == null || cost <= 0) {
+    if (!hasName ||
+        quantity == null ||
+        quantity <= 0 ||
+        cost == null ||
+        cost <= 0) {
       return false;
     }
 
@@ -379,20 +383,20 @@ class _SupplierPurchasingOperationsScreenState
               FocusScope.of(dialogContext).previousFocus(),
         },
         child: AlertDialog(
-        title: const Text('تغييرات غير محفوظة'),
-        content: const Text('لديك بيانات غير محفوظة. هل تريد إلغاء الإدخال؟'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('متابعة التحرير'),
-          ),
-          FilledButton(
-            autofocus: true,
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('إلغاء الإدخال'),
-          ),
-        ],
-      ),
+          title: const Text('تغييرات غير محفوظة'),
+          content: const Text('لديك بيانات غير محفوظة. هل تريد إلغاء الإدخال؟'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('متابعة التحرير'),
+            ),
+            FilledButton(
+              autofocus: true,
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('إلغاء الإدخال'),
+            ),
+          ],
+        ),
       ),
     );
     return confirmed ?? false;
@@ -443,7 +447,8 @@ class _SupplierPurchasingOperationsScreenState
 
   Future<void> _openSupplierDetails(SupplierPurchasingSupplier supplier) async {
     setState(() => _selectedSupplierId = supplier.id);
-    await AppNavigation.push<void>(context, (_) => _SupplierDetailsScreen(supplier: supplier));
+    await AppNavigation.push<void>(
+        context, (_) => _SupplierDetailsScreen(supplier: supplier));
   }
 
   Widget _suppliersView() {
@@ -721,24 +726,28 @@ class _SupplierPurchasingOperationsScreenState
         .toStringAsFixed(6));
     bool validLines() =>
         lines.isNotEmpty &&
-        lines.every((line) => SupplierPurchasingOperationsScreen.validateInvoiceLine(
-              invoiceType: invoiceType,
-              description: line.description.text,
-              quantityText: line.quantity.text,
-              costText: line.cost.text,
-              itemCountText: line.itemCount.text,
-              productTypeText: line.productType.text,
-              unitCodeText: line.unitCode.text,
-              rollCountText: line.rollCount.text,
-              isImportedUnitApproved: _isApprovedImportedUnit,
-            ));
+        lines.every(
+            (line) => SupplierPurchasingOperationsScreen.validateInvoiceLine(
+                  invoiceType: invoiceType,
+                  description: line.description.text,
+                  quantityText: line.quantity.text,
+                  costText: line.cost.text,
+                  itemCountText: line.itemCount.text,
+                  productTypeText: line.productType.text,
+                  unitCodeText: line.unitCode.text,
+                  rollCountText: line.rollCount.text,
+                  isImportedUnitApproved: _isApprovedImportedUnit,
+                ));
     final save = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) {
         bool invoiceHasUnsavedData() {
-          if (supplier != null || order != null || number.text.trim().isNotEmpty ||
-              notes.text.trim().isNotEmpty || currency != 'YER' ||
+          if (supplier != null ||
+              order != null ||
+              number.text.trim().isNotEmpty ||
+              notes.text.trim().isNotEmpty ||
+              currency != 'YER' ||
               !invoiceDate.isAtSameMomentAs(initialInvoiceDate) ||
               !dueDate.isAtSameMomentAs(initialDueDate)) {
             return true;
@@ -799,7 +808,8 @@ class _SupplierPurchasingOperationsScreenState
                           supplier = value;
                           order = null;
                         }),
-                        validator: (value) => value == null ? 'اختر المورد.' : null,
+                        validator: (value) =>
+                            value == null ? 'اختر المورد.' : null,
                       ),
                       const SizedBox(height: 10),
                       DropdownButtonFormField<SupplierPurchasingOrder?>(
@@ -816,7 +826,8 @@ class _SupplierPurchasingOperationsScreenState
                               .map((item) => DropdownMenuItem(
                                   value: item, child: Text(item.number)))
                         ],
-                        onChanged: (value) => setDialogState(() => order = value),
+                        onChanged: (value) =>
+                            setDialogState(() => order = value),
                       ),
                       const SizedBox(height: 10),
                       DropdownButtonFormField<String>(
@@ -824,11 +835,14 @@ class _SupplierPurchasingOperationsScreenState
                         decoration:
                             const InputDecoration(labelText: 'نوع الفاتورة'),
                         items: const [
-                          DropdownMenuItem(value: 'fabric', child: Text('أقمشة')),
+                          DropdownMenuItem(
+                              value: 'fabric', child: Text('أقمشة')),
                           DropdownMenuItem(
                               value: 'tools', child: Text('أدوات مستخدمة')),
                           DropdownMenuItem(
                               value: 'imported', child: Text('منتجات مستوردة')),
+                          DropdownMenuItem(
+                              value: 'assets', child: Text('أصول')),
                         ],
                         onChanged: (value) => setDialogState(() {
                           invoiceType = value ?? 'fabric';
@@ -837,6 +851,12 @@ class _SupplierPurchasingOperationsScreenState
                               line.productType.clear();
                               line.unitCode.clear();
                               line.itemCount.clear();
+                            } else if (invoiceType == 'assets') {
+                              line.unitCode.text = 'قطعة';
+                              line.itemCount.text =
+                                  line.quantity.text.trim().isEmpty
+                                      ? '1'
+                                      : line.quantity.text.trim();
                             } else {
                               if (line.unitCode.text.trim().isEmpty) {
                                 line.unitCode.text =
@@ -861,7 +881,8 @@ class _SupplierPurchasingOperationsScreenState
                       }),
                       _dateRow('تاريخ الاستحقاق', dueDate, () async {
                         final value = await _pickDate(dueDate);
-                        if (value != null) setDialogState(() => dueDate = value);
+                        if (value != null)
+                          setDialogState(() => dueDate = value);
                       }),
                       const Divider(),
                       for (var index = 0; index < lines.length; index++)
@@ -890,10 +911,11 @@ class _SupplierPurchasingOperationsScreenState
                       ),
                       DropdownButtonFormField<String>(
                           initialValue: currency,
-                          decoration: const InputDecoration(labelText: 'العملة'),
+                          decoration:
+                              const InputDecoration(labelText: 'العملة'),
                           items: currencies
-                              .map((item) =>
-                                  DropdownMenuItem(value: item, child: Text(item)))
+                              .map((item) => DropdownMenuItem(
+                                  value: item, child: Text(item)))
                               .toList(),
                           onChanged: (value) =>
                               setDialogState(() => currency = value ?? 'YER')),
@@ -916,7 +938,8 @@ class _SupplierPurchasingOperationsScreenState
                         Navigator.of(dialogContext).pop(false);
                         return;
                       }
-                      final shouldDiscard = await _confirmUnsavedDialog(dialogContext);
+                      final shouldDiscard =
+                          await _confirmUnsavedDialog(dialogContext);
                       if (!dialogContext.mounted) return;
                       if (shouldDiscard) {
                         Navigator.of(dialogContext).pop(false);
@@ -960,61 +983,63 @@ class _SupplierPurchasingOperationsScreenState
                 invoiceDate: invoiceDate,
                 dueDate: dueDate,
                 amount: invoiceTotal(),
-                lines: lines
-                    .map((line) {
-                      final quantity = parseOptionalDecimal(line.quantity.text);
-                      final cost = parseOptionalDecimal(line.cost.text);
-                      final itemCount = parseOptionalDecimal(line.itemCount.text);
+                lines: lines.map((line) {
+                  final quantity = parseOptionalDecimal(line.quantity.text);
+                  final cost = parseOptionalDecimal(line.cost.text);
+                  final itemCount = parseOptionalDecimal(line.itemCount.text);
 
-                      if (quantity == null || cost == null) {
-                        throw const FormatException(
-                            'أدخل كمية وتكلفة صحيحة قبل حفظ الفاتورة.');
-                      }
+                  if (quantity == null || cost == null) {
+                    throw const FormatException(
+                        'أدخل كمية وتكلفة صحيحة قبل حفظ الفاتورة.');
+                  }
 
-                      if (invoiceType == 'fabric') {
-                        final rollCount = int.tryParse(line.rollCount.text.trim());
-                        if (rollCount == null || rollCount <= 0) {
-                          throw const FormatException(
-                              'لكل بند قماش يجب إدخال عدد اللفات بشكل صحيح.');
-                        }
-                      }
+                  if (invoiceType == 'fabric') {
+                    final rollCount = int.tryParse(line.rollCount.text.trim());
+                    if (rollCount == null || rollCount <= 0) {
+                      throw const FormatException(
+                          'لكل بند قماش يجب إدخال عدد اللفات بشكل صحيح.');
+                    }
+                  }
 
-                      final isFabric = invoiceType == 'fabric';
-                      final itemCountValue = isFabric ? null : itemCount;
+                  final isFabric = invoiceType == 'fabric';
+                  final itemCountValue = isFabric ? null : itemCount;
 
-                      return {
-                        'inventoryItemId': null,
-                        'itemDescription': line.description.text.trim(),
-                        'itemType': invoiceType == 'fabric'
-                            ? 'Fabric'
-                            : invoiceType == 'tools'
-                                ? 'UsedTool'
+                  return {
+                    'inventoryItemId': null,
+                    'itemDescription': line.description.text.trim(),
+                    'itemType': invoiceType == 'fabric'
+                        ? 'Fabric'
+                        : invoiceType == 'tools'
+                            ? 'UsedTool'
+                            : invoiceType == 'assets'
+                                ? 'FixedAsset'
                                 : 'ImportedProduct',
-                        'productType': line.productType.text.trim().isNotEmpty
-                            ? line.productType.text.trim()
-                            : null,
-                        'supplierItemCode':
-                            _nullable(line.supplierItemCode.text),
-                        'unitCode': invoiceType == 'fabric'
-                            ? 'ياردة'
-                            : invoiceType == 'tools'
-                                ? 'قطعة'
-                                : (line.unitCode.text.trim().isNotEmpty
-                                    ? line.unitCode.text.trim()
-                                    : 'قطعة'),
-                        'quantity': quantity,
-                        'itemCount': itemCountValue,
-                        'receivedItemCount': itemCountValue,
-                        'unitCost': cost,
-                        'rollCount': line.rollCount.text.trim().isEmpty
-                            ? null
-                            : int.tryParse(line.rollCount.text.trim())
-                      };
-                    }).toList(),
+                    'productType': line.productType.text.trim().isNotEmpty
+                        ? line.productType.text.trim()
+                        : null,
+                    'supplierItemCode': _nullable(line.supplierItemCode.text),
+                    'unitCode': invoiceType == 'fabric'
+                        ? 'ياردة'
+                        : invoiceType == 'tools'
+                            ? 'قطعة'
+                            : (line.unitCode.text.trim().isNotEmpty
+                                ? line.unitCode.text.trim()
+                                : 'قطعة'),
+                    'quantity': quantity,
+                    'itemCount': itemCountValue,
+                    'receivedItemCount': itemCountValue,
+                    'unitCost': cost,
+                    'rollCount': line.rollCount.text.trim().isEmpty
+                        ? null
+                        : int.tryParse(line.rollCount.text.trim())
+                  };
+                }).toList(),
                 purchaseOrderId: order?.id,
                 currencyCode: currency,
                 notes: _nullable(notes.text)),
-            success: 'تم إنشاء فاتورة المورد.');
+            success: invoiceType == 'assets'
+                ? 'تم حفظ فاتورة الأصل وتسجيل الأصل الثابت بنجاح.'
+                : 'تم إنشاء فاتورة المورد.');
       }
     }
     for (final controller in [number, notes]) {
@@ -1758,307 +1783,317 @@ class _SupplierPurchasingOperationsScreenState
     final initialReceiptDate = DateTime.now();
     DateTime receiptDate = initialReceiptDate;
     final save = await showDialog<bool>(
-        context: context,
-        barrierDismissible: false,
-        builder: (dialogContext) {
-          bool receiptHasUnsavedData() {
-            if (supplier != null || order != null || invoice != null ||
-                number.text.trim().isNotEmpty || notes.text.trim().isNotEmpty ||
-                !receiptDate.isAtSameMomentAs(initialReceiptDate)) {
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        bool receiptHasUnsavedData() {
+          if (supplier != null ||
+              order != null ||
+              invoice != null ||
+              number.text.trim().isNotEmpty ||
+              notes.text.trim().isNotEmpty ||
+              !receiptDate.isAtSameMomentAs(initialReceiptDate)) {
+            return true;
+          }
+          for (final line in lines) {
+            if (line.description.text.trim().isNotEmpty ||
+                line.quantity.text.trim().isNotEmpty ||
+                line.cost.text.trim().isNotEmpty ||
+                line.productType.text.trim().isNotEmpty ||
+                line.unitCode.text.trim().isNotEmpty ||
+                line.itemCount.text.trim().isNotEmpty ||
+                line.rollCount.text.trim().isNotEmpty ||
+                line.invoiceLine != null) {
               return true;
             }
-            for (final line in lines) {
-              if (line.description.text.trim().isNotEmpty ||
-                  line.quantity.text.trim().isNotEmpty ||
-                  line.cost.text.trim().isNotEmpty ||
-                  line.productType.text.trim().isNotEmpty ||
-                  line.unitCode.text.trim().isNotEmpty ||
-                  line.itemCount.text.trim().isNotEmpty ||
-                  line.rollCount.text.trim().isNotEmpty ||
-                  line.invoiceLine != null) {
-                return true;
-              }
-            }
-            return false;
           }
+          return false;
+        }
 
-          Future<void> closeWithGuard() async {
-            if (!receiptHasUnsavedData()) {
-              if (Navigator.of(dialogContext).mounted) {
-                Navigator.of(dialogContext).pop(false);
-              }
-              return;
-            }
-
-            final shouldDiscard = await _confirmUnsavedDialog(dialogContext);
-            if (shouldDiscard && Navigator.of(dialogContext).mounted) {
+        Future<void> closeWithGuard() async {
+          if (!receiptHasUnsavedData()) {
+            if (Navigator.of(dialogContext).mounted) {
               Navigator.of(dialogContext).pop(false);
             }
+            return;
           }
 
-          return PopScope(
-            canPop: false,
-            onPopInvokedWithResult: (didPop, result) async {
-              if (didPop) return;
-              await closeWithGuard();
-            },
-            child: StatefulBuilder(
-              builder: (context, setDialogState) {
-                return AlertDialog(
-                  title: const Text('استلام بضاعة جديد'),
-                  content: SizedBox(
-                    width: 680,
-                    child: Form(
-                      key: formKey,
-                      child: SingleChildScrollView(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (_suppliers.isEmpty)
-                              Container(
-                                width: double.infinity,
-                                margin: const EdgeInsets.only(bottom: 12),
-                                padding: const EdgeInsets.all(10),
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .surfaceContainerHighest,
-                                child: Text(
-                                  'تنبيه: لا يمكن حفظ الاستلام قبل توفر ${[
-                                    if (_suppliers.isEmpty) 'الموردين',
-                                  ].join(' و')}.',
-                                  textAlign: TextAlign.right,
-                                ),
+          final shouldDiscard = await _confirmUnsavedDialog(dialogContext);
+          if (shouldDiscard && Navigator.of(dialogContext).mounted) {
+            Navigator.of(dialogContext).pop(false);
+          }
+        }
+
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, result) async {
+            if (didPop) return;
+            await closeWithGuard();
+          },
+          child: StatefulBuilder(
+            builder: (context, setDialogState) {
+              return AlertDialog(
+                title: const Text('استلام بضاعة جديد'),
+                content: SizedBox(
+                  width: 680,
+                  child: Form(
+                    key: formKey,
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_suppliers.isEmpty)
+                            Container(
+                              width: double.infinity,
+                              margin: const EdgeInsets.only(bottom: 12),
+                              padding: const EdgeInsets.all(10),
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .surfaceContainerHighest,
+                              child: Text(
+                                'تنبيه: لا يمكن حفظ الاستلام قبل توفر ${[
+                                  if (_suppliers.isEmpty) 'الموردين',
+                                ].join(' و')}.',
+                                textAlign: TextAlign.right,
                               ),
-                            DropdownButtonFormField<SupplierPurchasingSupplier>(
-                              initialValue: supplier,
-                              decoration: const InputDecoration(
-                                labelText: 'المورد',
+                            ),
+                          DropdownButtonFormField<SupplierPurchasingSupplier>(
+                            initialValue: supplier,
+                            decoration: const InputDecoration(
+                              labelText: 'المورد',
+                            ),
+                            items: _suppliers
+                                .map((item) => DropdownMenuItem(
+                                    value: item,
+                                    child: Text('${item.name} (${item.code})')))
+                                .toList(),
+                            onChanged: (value) => setDialogState(() {
+                              supplier = value;
+                              order = null;
+                              invoice = null;
+                              invoiceLines = const [];
+                              for (final line in lines) {
+                                line.invoiceLine = null;
+                              }
+                            }),
+                            validator: (value) =>
+                                value == null ? 'اختر المورد.' : null,
+                          ),
+                          const SizedBox(height: 10),
+                          DropdownButtonFormField<SupplierPurchasingOrder?>(
+                            key: ValueKey('receipt-order-${supplier?.id}'),
+                            initialValue: order,
+                            decoration: const InputDecoration(
+                              labelText: 'أمر الشراء (اختياري)',
+                            ),
+                            items: [
+                              const DropdownMenuItem(
+                                value: null,
+                                child: Text('استلام مباشر دون أمر شراء'),
                               ),
-                              items: _suppliers
+                              ..._orders
+                                  .where(
+                                    (item) => item.supplierId == supplier?.id,
+                                  )
                                   .map((item) => DropdownMenuItem(
-                                      value: item,
-                                      child: Text('${item.name} (${item.code})')))
-                                  .toList(),
-                              onChanged: (value) => setDialogState(() {
-                                supplier = value;
-                                order = null;
-                                invoice = null;
-                                invoiceLines = const [];
-                                for (final line in lines) {
-                                  line.invoiceLine = null;
-                                }
-                              }),
-                              validator: (value) =>
-                                  value == null ? 'اختر المورد.' : null,
+                                        value: item,
+                                        child: Text(item.number),
+                                      ))
+                            ],
+                            onChanged: (value) => setDialogState(() {
+                              order = value;
+                              invoice = null;
+                              invoiceLines = const [];
+                              for (final line in lines) {
+                                line.invoiceLine = null;
+                              }
+                            }),
+                          ),
+                          const SizedBox(height: 10),
+                          Autocomplete<SupplierPurchasingInvoice>(
+                            key: ValueKey(
+                              'receipt-invoice-${supplier?.id}-${order?.id}-${invoice?.id ?? 0}',
                             ),
-                            const SizedBox(height: 10),
-                            DropdownButtonFormField<SupplierPurchasingOrder?>(
-                              key: ValueKey('receipt-order-${supplier?.id}'),
-                              initialValue: order,
+                            initialValue: TextEditingValue(
+                              text: invoice?.number ?? '',
+                            ),
+                            displayStringForOption: (item) =>
+                                '${item.number} - ${_supplierName(item.supplierId)}',
+                            optionsBuilder: (value) {
+                              final query = value.text.trim().toLowerCase();
+                              return _invoices.where((item) =>
+                                  item.supplierId == supplier?.id &&
+                                  item.purchaseOrderId == order?.id &&
+                                  item.status != 'Reversed' &&
+                                  (query.isEmpty ||
+                                      item.number
+                                          .toLowerCase()
+                                          .contains(query)));
+                            },
+                            onSelected: (value) async {
+                              setDialogState(() {
+                                invoice = value;
+                                invoiceLines = const [];
+                                lines.clear();
+                              });
+                              final loaded =
+                                  await _repository.getInvoiceLines(value.id);
+                              if (!dialogContext.mounted) return;
+                              setDialogState(() {
+                                invoiceLines = loaded
+                                    .where((line) => line.status == 'Posted')
+                                    .toList();
+                                lines.clear();
+                                for (final invoiceLine in invoiceLines) {
+                                  final draft = _ReceiptDraftLine();
+                                  draft.invoiceLine = invoiceLine;
+                                  draft.description.text = invoiceLine.itemName;
+                                  draft.productType.text = invoiceLine
+                                              .productType
+                                              ?.trim()
+                                              .isNotEmpty ==
+                                          true
+                                      ? invoiceLine.productType!
+                                      : invoiceLine.itemType;
+                                  draft.unitCode.text = invoiceLine.unitCode ??
+                                      _defaultUnitForType(invoiceLine.itemType);
+                                  draft.quantity.text =
+                                      invoiceLine.quantity.toString();
+                                  draft.cost.text =
+                                      invoiceLine.unitCost.toString();
+                                  draft.itemCount.text =
+                                      (invoiceLine.itemCount ??
+                                              invoiceLine.quantity)
+                                          .toString();
+                                  lines.add(draft);
+                                }
+                              });
+                            },
+                            fieldViewBuilder:
+                                (context, controller, focusNode, onSubmitted) =>
+                                    TextFormField(
+                              controller: controller,
+                              focusNode: focusNode,
+                              textInputAction: TextInputAction.next,
                               decoration: const InputDecoration(
-                                labelText: 'أمر الشراء (اختياري)',
+                                labelText: 'رقم فاتورة المورد (اختياري)',
+                                hintText: 'اكتب رقم الفاتورة للبحث',
                               ),
-                              items: [
-                                const DropdownMenuItem(
-                                  value: null,
-                                  child: Text('استلام مباشر دون أمر شراء'),
-                                ),
-                                ..._orders
-                                    .where(
-                                      (item) => item.supplierId == supplier?.id,
-                                    )
-                                    .map((item) => DropdownMenuItem(
-                                          value: item,
-                                          child: Text(item.number),
-                                        ))
-                              ],
-                              onChanged: (value) => setDialogState(() {
-                                order = value;
-                                invoice = null;
-                                invoiceLines = const [];
-                                for (final line in lines) {
-                                  line.invoiceLine = null;
-                                }
-                              }),
+                              onFieldSubmitted: (_) => onSubmitted(),
                             ),
-                            const SizedBox(height: 10),
-                            Autocomplete<SupplierPurchasingInvoice>(
-                              key: ValueKey(
-                                'receipt-invoice-${supplier?.id}-${order?.id}-${invoice?.id ?? 0}',
-                              ),
-                              initialValue: TextEditingValue(
-                                text: invoice?.number ?? '',
-                              ),
-                              displayStringForOption: (item) =>
-                                  '${item.number} - ${_supplierName(item.supplierId)}',
-                              optionsBuilder: (value) {
-                                final query = value.text.trim().toLowerCase();
-                                return _invoices.where((item) =>
-                                    item.supplierId == supplier?.id &&
-                                    item.purchaseOrderId == order?.id &&
-                                    item.status != 'Reversed' &&
-                                    (query.isEmpty ||
-                                        item.number
-                                            .toLowerCase()
-                                            .contains(query)));
-                              },
-                              onSelected: (value) async {
-                                setDialogState(() {
-                                  invoice = value;
-                                  invoiceLines = const [];
-                                  lines.clear();
-                                });
-                                final loaded = await _repository.getInvoiceLines(value.id);
-                                if (!dialogContext.mounted) return;
-                                setDialogState(() {
-                                  invoiceLines = loaded
-                                      .where((line) => line.status == 'Posted')
-                                      .toList();
-                                  lines.clear();
-                                  for (final invoiceLine in invoiceLines) {
-                                    final draft = _ReceiptDraftLine();
-                                    draft.invoiceLine = invoiceLine;
-                                    draft.description.text = invoiceLine.itemName;
-                                    draft.productType.text =
-                                        invoiceLine.productType?.trim().isNotEmpty ==
-                                                true
-                                            ? invoiceLine.productType!
-                                            : invoiceLine.itemType;
-                                    draft.unitCode.text =
-                                        invoiceLine.unitCode ??
-                                            _defaultUnitForType(
-                                                invoiceLine.itemType);
-                                    draft.quantity.text =
-                                        invoiceLine.quantity.toString();
-                                    draft.cost.text = invoiceLine.unitCost.toString();
-                                    draft.itemCount.text =
-                                        (invoiceLine.itemCount ??
-                                                invoiceLine.quantity)
-                                            .toString();
-                                    lines.add(draft);
-                                  }
-                                });
-                              },
-                              fieldViewBuilder:
-                                  (context, controller, focusNode, onSubmitted) =>
-                                      TextFormField(
-                                controller: controller,
-                                focusNode: focusNode,
-                                textInputAction: TextInputAction.next,
-                                decoration: const InputDecoration(
-                                  labelText: 'رقم فاتورة المورد (اختياري)',
-                                  hintText: 'اكتب رقم الفاتورة للبحث',
-                                ),
-                                onFieldSubmitted: (_) => onSubmitted(),
-                              ),
-                            ),
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: TextButton.icon(
-                                onPressed: invoice == null
-                                    ? null
-                                    : () => setDialogState(() {
+                          ),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton.icon(
+                              onPressed: invoice == null
+                                  ? null
+                                  : () => setDialogState(() {
                                         invoice = null;
                                         invoiceLines = const [];
                                         for (final line in lines) {
                                           line.invoiceLine = null;
                                         }
                                       }),
-                                icon: const Icon(Icons.link_off),
-                                label: const Text('استلام دون ربط بفاتورة'),
-                              ),
+                              icon: const Icon(Icons.link_off),
+                              label: const Text('استلام دون ربط بفاتورة'),
                             ),
-                            _field(number, 'رقم الاستلام', required: true),
-                            _dateRow('تاريخ الاستلام', receiptDate, () async {
-                              final value = await _pickDate(receiptDate);
-                              if (value != null) {
-                                setDialogState(() => receiptDate = value);
-                              }
-                            }),
-                            const Divider(),
-                            for (var index = 0; index < lines.length; index++)
-                              _receiptLine(
-                                lines[index],
-                                index,
-                                invoiceLines,
-                                () => setDialogState(() {}),
-                                () => setDialogState(() {
-                                  lines.removeAt(index);
-                                }),
-                              ),
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: TextButton.icon(
-                                onPressed: () =>
-                                    setDialogState(() => lines.add(_ReceiptDraftLine())),
-                                icon: const Icon(Icons.add),
-                                label: const Text('إضافة صنف'),
-                              ),
+                          ),
+                          _field(number, 'رقم الاستلام', required: true),
+                          _dateRow('تاريخ الاستلام', receiptDate, () async {
+                            final value = await _pickDate(receiptDate);
+                            if (value != null) {
+                              setDialogState(() => receiptDate = value);
+                            }
+                          }),
+                          const Divider(),
+                          for (var index = 0; index < lines.length; index++)
+                            _receiptLine(
+                              lines[index],
+                              index,
+                              invoiceLines,
+                              () => setDialogState(() {}),
+                              () => setDialogState(() {
+                                lines.removeAt(index);
+                              }),
                             ),
-                            _field(notes, 'الملاحظات', last: true, onSubmitted: () {
-                              if (formKey.currentState!.validate() &&
-                                  lines.isNotEmpty &&
-                                  lines.every((line) =>
-                                      line.description.text.trim().isNotEmpty &&
-                                      (invoice == null || line.invoiceLine != null) &&
-                                      (double.tryParse(line.quantity.text) ?? 0) >
-                                          0 &&
-                                      (double.tryParse(line.cost.text) ?? 0) > 0 &&
-                                      ((line.itemType ?? '') != 'Fabric' ||
-                                          (int.tryParse(line.rollCount.text.trim()) ??
-                                                  0) >
-                                              0))) {
-                                Navigator.pop(dialogContext, true);
-                              }
-                            }),
-                          ],
-                        ),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton.icon(
+                              onPressed: () => setDialogState(
+                                  () => lines.add(_ReceiptDraftLine())),
+                              icon: const Icon(Icons.add),
+                              label: const Text('إضافة صنف'),
+                            ),
+                          ),
+                          _field(notes, 'الملاحظات', last: true,
+                              onSubmitted: () {
+                            if (formKey.currentState!.validate() &&
+                                lines.isNotEmpty &&
+                                lines.every((line) =>
+                                    line.description.text.trim().isNotEmpty &&
+                                    (invoice == null ||
+                                        line.invoiceLine != null) &&
+                                    (double.tryParse(line.quantity.text) ?? 0) >
+                                        0 &&
+                                    (double.tryParse(line.cost.text) ?? 0) >
+                                        0 &&
+                                    ((line.itemType ?? '') != 'Fabric' ||
+                                        (int.tryParse(line.rollCount.text
+                                                    .trim()) ??
+                                                0) >
+                                            0))) {
+                              Navigator.pop(dialogContext, true);
+                            }
+                          }),
+                        ],
                       ),
                     ),
                   ),
-                  actions: [
-                    TextButton(
-                      onPressed: () async {
-                        if (!receiptHasUnsavedData()) {
-                          Navigator.of(dialogContext).pop(false);
-                          return;
-                        }
-                        final shouldDiscard =
-                            await _confirmUnsavedDialog(dialogContext);
-                        if (shouldDiscard) {
-                          Navigator.of(dialogContext).pop(false);
-                        }
-                      },
-                      child: const Text('إلغاء'),
-                    ),
-                    FilledButton(
-                      onPressed: () {
-                        if (!formKey.currentState!.validate() ||
-                            lines.isEmpty ||
-                            lines.any((line) =>
-                                line.description.text.trim().isEmpty ||
-                                (invoice != null && line.invoiceLine == null) ||
-                                (double.tryParse(line.quantity.text) ?? 0) <= 0 ||
-                                (double.tryParse(line.cost.text) ?? 0) <= 0 ||
-                                ((line.itemType ?? '') == 'Fabric' &&
-                                    (int.tryParse(line.rollCount.text.trim()) ?? 0) <=
-                                        0))) {
-                          _showMessage(
-                            'راجع البنود والربط بالفاتورة والكميات والتكاليف وعدد اللفات للقماش.',
-                          );
-                          return;
-                        }
-                        Navigator.pop(dialogContext, true);
-                      },
-                      child: const Text('حفظ الاستلام'),
-                    ),
-                  ],
-                );
-              },
-            ),
-          );
-        },
-      );
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () async {
+                      if (!receiptHasUnsavedData()) {
+                        Navigator.of(dialogContext).pop(false);
+                        return;
+                      }
+                      final shouldDiscard =
+                          await _confirmUnsavedDialog(dialogContext);
+                      if (shouldDiscard) {
+                        Navigator.of(dialogContext).pop(false);
+                      }
+                    },
+                    child: const Text('إلغاء'),
+                  ),
+                  FilledButton(
+                    onPressed: () {
+                      if (!formKey.currentState!.validate() ||
+                          lines.isEmpty ||
+                          lines.any((line) =>
+                              line.description.text.trim().isEmpty ||
+                              (invoice != null && line.invoiceLine == null) ||
+                              (double.tryParse(line.quantity.text) ?? 0) <= 0 ||
+                              (double.tryParse(line.cost.text) ?? 0) <= 0 ||
+                              ((line.itemType ?? '') == 'Fabric' &&
+                                  (int.tryParse(line.rollCount.text.trim()) ??
+                                          0) <=
+                                      0))) {
+                        _showMessage(
+                          'راجع البنود والربط بالفاتورة والكميات والتكاليف وعدد اللفات للقماش.',
+                        );
+                        return;
+                      }
+                      Navigator.pop(dialogContext, true);
+                    },
+                    child: const Text('حفظ الاستلام'),
+                  ),
+                ],
+              );
+            },
+          ),
+        );
+      },
+    );
     if (save == true && supplier != null) {
       final duplicate = _receipts.any((item) =>
           item.number.trim().toLowerCase() == number.text.trim().toLowerCase());
@@ -2380,40 +2415,46 @@ class _SupplierPurchasingOperationsScreenState
       VoidCallback? onRemove, VoidCallback onChanged) {
     final isFabric = invoiceType == 'fabric';
     final isTools = invoiceType == 'tools';
+    final isAssets = invoiceType == 'assets';
 
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: Padding(
         padding: const EdgeInsets.all(10),
-        child: Column(children: [
-          Row(children: [
-            Expanded(child: Text('البند ${index + 1}')),
-            IconButton(
-                onPressed: onRemove,
-                tooltip: 'حذف البند',
-                icon: const Icon(Icons.delete_outline))
-          ]),
-          if (isFabric) ...[
-            TextFormField(
-              controller: line.description,
-              textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(labelText: 'نوع القماش'),
-              onChanged: (_) => onChanged(),
-              validator: (value) =>
-                  value?.trim().isEmpty ?? true ? 'أدخل نوع القماش.' : null,
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Expanded(child: Text('البند ${index + 1}')),
+                IconButton(
+                  onPressed: onRemove,
+                  tooltip: 'حذف البند',
+                  icon: const Icon(Icons.delete_outline),
+                ),
+              ],
             ),
-            const SizedBox(height: 10),
-            TextFormField(
-              controller: line.supplierItemCode,
-              textInputAction: TextInputAction.next,
-              decoration:
-                  const InputDecoration(labelText: 'كود المورد (اختياري)'),
-              onChanged: (_) => onChanged(),
-            ),
-            const SizedBox(height: 10),
-            Row(children: [
-              Expanded(
-                  child: TextFormField(
+            if (isFabric) ...[
+              TextFormField(
+                controller: line.description,
+                textInputAction: TextInputAction.next,
+                decoration: const InputDecoration(labelText: 'نوع القماش'),
+                onChanged: (_) => onChanged(),
+                validator: (value) =>
+                    value?.trim().isEmpty ?? true ? 'أدخل نوع القماش.' : null,
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: line.supplierItemCode,
+                textInputAction: TextInputAction.next,
+                decoration:
+                    const InputDecoration(labelText: 'كود المورد (اختياري)'),
+                onChanged: (_) => onChanged(),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
                       controller: line.quantity,
                       keyboardType:
                           const TextInputType.numberWithOptions(decimal: true),
@@ -2423,10 +2464,12 @@ class _SupplierPurchasingOperationsScreenState
                       validator: (value) =>
                           (double.tryParse(value?.trim() ?? '') ?? 0) <= 0
                               ? 'أدخل كمية صحيحة.'
-                              : null)),
-              const SizedBox(width: 10),
-              Expanded(
-                  child: TextFormField(
+                              : null,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextFormField(
                       controller: line.cost,
                       keyboardType:
                           const TextInputType.numberWithOptions(decimal: true),
@@ -2437,62 +2480,77 @@ class _SupplierPurchasingOperationsScreenState
                       validator: (value) =>
                           (double.tryParse(value?.trim() ?? '') ?? 0) <= 0
                               ? 'أدخل تكلفة صحيحة.'
-                              : null)),
-            ]),
-            const SizedBox(height: 10),
-            TextFormField(
-              controller: line.rollCount,
-              keyboardType: TextInputType.number,
-              textInputAction: TextInputAction.next,
-              decoration:
-                  const InputDecoration(labelText: 'عدد اللفات (اختياري)'),
-              validator: (value) {
-                final text = value?.trim() ?? '';
-                if (text.isEmpty) return null;
-                return (int.tryParse(text) ?? 0) <= 0
-                    ? 'أدخل عدد لفات صحيحًا.'
-                    : null;
-              },
-            ),
-          ] else ...[
-            Row(children: [
-              Expanded(
-                child: TextFormField(
-                  controller: line.description,
+                              : null,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: line.rollCount,
+                keyboardType: TextInputType.number,
+                textInputAction: TextInputAction.next,
+                decoration:
+                    const InputDecoration(labelText: 'عدد اللفات (اختياري)'),
+                validator: (value) {
+                  final text = value?.trim() ?? '';
+                  if (text.isEmpty) return null;
+                  return (int.tryParse(text) ?? 0) <= 0
+                      ? 'أدخل عدد لفات صحيحًا.'
+                      : null;
+                },
+              ),
+            ] else ...[
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: line.description,
+                      textInputAction: TextInputAction.next,
+                      decoration: InputDecoration(
+                        labelText: isAssets ? 'اسم الأصل' : 'اسم المنتج',
+                      ),
+                      onChanged: (_) => onChanged(),
+                      validator: (value) =>
+                          value?.trim().isEmpty ?? true ? 'أدخل الاسم.' : null,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextFormField(
+                      controller: line.productType,
+                      textInputAction: TextInputAction.next,
+                      decoration: InputDecoration(
+                        labelText: isAssets
+                            ? 'تصنيف الأصل'
+                            : isTools
+                                ? 'نوع الأداة'
+                                : 'نوع المنتج',
+                      ),
+                      onChanged: (_) => onChanged(),
+                      validator: (value) => (value?.trim().isEmpty ?? true)
+                          ? 'الحقل مطلوب.'
+                          : null,
+                    ),
+                  ),
+                ],
+              ),
+              if (!isAssets) ...[
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: line.unitCode,
                   textInputAction: TextInputAction.next,
-                  decoration: InputDecoration(
-                      labelText: isTools ? 'اسم المنتج' : 'اسم المنتج'),
+                  decoration: const InputDecoration(labelText: 'الوحدة'),
                   onChanged: (_) => onChanged(),
                   validator: (value) =>
-                      value?.trim().isEmpty ?? true ? 'أدخل اسم المنتج.' : null,
+                      (value?.trim().isEmpty ?? true) ? 'أدخل الوحدة.' : null,
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: TextFormField(
-                  controller: line.productType,
-                  textInputAction: TextInputAction.next,
-                  decoration: InputDecoration(
-                      labelText: isTools ? 'نوع الأداة' : 'نوع المنتج'),
-                  onChanged: (_) => onChanged(),
-                  validator: (value) =>
-                      (value?.trim().isEmpty ?? true) ? 'الحقل مطلوب.' : null,
-                ),
-              ),
-            ]),
-            const SizedBox(height: 10),
-            TextFormField(
-              controller: line.unitCode,
-              textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(labelText: 'الوحدة'),
-              onChanged: (_) => onChanged(),
-              validator: (value) =>
-                  (value?.trim().isEmpty ?? true) ? 'أدخل الوحدة.' : null,
-            ),
-            const SizedBox(height: 10),
-            Row(children: [
-              Expanded(
-                  child: TextFormField(
+              ],
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
                       controller: line.quantity,
                       keyboardType:
                           const TextInputType.numberWithOptions(decimal: true),
@@ -2502,10 +2560,12 @@ class _SupplierPurchasingOperationsScreenState
                       validator: (value) =>
                           (double.tryParse(value?.trim() ?? '') ?? 0) <= 0
                               ? 'أدخل كمية صحيحة.'
-                              : null)),
-              const SizedBox(width: 10),
-              Expanded(
-                  child: TextFormField(
+                              : null,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextFormField(
                       controller: line.cost,
                       keyboardType:
                           const TextInputType.numberWithOptions(decimal: true),
@@ -2516,23 +2576,29 @@ class _SupplierPurchasingOperationsScreenState
                       validator: (value) =>
                           (double.tryParse(value?.trim() ?? '') ?? 0) <= 0
                               ? 'أدخل تكلفة صحيحة.'
-                              : null)),
-            ]),
-            const SizedBox(height: 10),
-            TextFormField(
-              controller: line.itemCount,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(labelText: 'العدد'),
-              onChanged: (_) => onChanged(),
-              validator: (value) =>
-                  (double.tryParse(value?.trim() ?? '') ?? 0) <= 0
-                      ? 'أدخل عددًا صحيحًا.'
-                      : null,
-            ),
+                              : null,
+                    ),
+                  ),
+                ],
+              ),
+              if (!isAssets) ...[
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: line.itemCount,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(labelText: 'العدد'),
+                  onChanged: (_) => onChanged(),
+                  validator: (value) =>
+                      (double.tryParse(value?.trim() ?? '') ?? 0) <= 0
+                          ? 'أدخل عددًا صحيحًا.'
+                          : null,
+                ),
+              ],
+            ],
           ],
-        ]),
+        ),
       ),
     );
   }

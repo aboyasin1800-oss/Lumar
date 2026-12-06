@@ -87,5 +87,5 @@ public sealed class SupplierFinancialOperationsController(
 
     private string CorrelationId => ControllerContext.HttpContext?.TraceIdentifier ?? "unbound";
 
-    private static bool IsSupportedInvoiceItemType(string? value) => value?.Trim() is "Fabric" or "UsedTool" or "ImportedProduct" or "Legacy";
+    private static bool IsSupportedInvoiceItemType(string? value) => value?.Trim() is "Fabric" or "UsedTool" or "ImportedProduct" or "FixedAsset" or "Legacy";
 }

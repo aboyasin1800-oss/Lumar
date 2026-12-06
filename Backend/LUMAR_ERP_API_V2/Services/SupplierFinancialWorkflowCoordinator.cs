@@ -30,11 +30,19 @@ public sealed class SupplierFinancialWorkflowCoordinator(
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
         try
         {
-            var result = await runtime.CreateInvoiceAsync(connection, transaction, new SupplierFinancialInvoiceRequest(request.SupplierId, request.InvoiceNumber, request.InvoiceDate, request.DueDate, request.Amount, request.Notes, request.SourceOperationId, user.Username, request.CurrencyCode, request.PurchaseOrderId), cancellationToken);
+            var hasFixedAssetLines = request.Lines?.Any(line => string.Equals(line.ItemType, "FixedAsset", StringComparison.OrdinalIgnoreCase)) == true;
+            var hasMixedLines = request.Lines?.Any(line => !string.Equals(line.ItemType, "FixedAsset", StringComparison.OrdinalIgnoreCase)) == true;
+            if (hasFixedAssetLines && hasMixedLines)
+                throw new InvalidOperationException("Mixed fixed asset and inventory supplier invoice lines are not allowed.");
+
+            var accountingEventType = hasFixedAssetLines ? (byte)37 : (byte)28;
+            var result = await runtime.CreateInvoiceAsync(connection, transaction, new SupplierFinancialInvoiceRequest(request.SupplierId, request.InvoiceNumber, request.InvoiceDate, request.DueDate, request.Amount, request.Notes, request.SourceOperationId, user.Username, request.CurrencyCode, request.PurchaseOrderId, accountingEventType), cancellationToken);
             Console.WriteLine($"SUPPLIER_INVOICE_TRACE: coordinator.CreateInvoiceAsync runtime returned invoiceId={result.SupplierInvoiceId} accountingEventId={result.AccountingEventId}");
             if (request.PurchaseOrderId.HasValue)
                 await EnsureInvoicePurchaseOrderAsync(connection, transaction, result.SupplierInvoiceId, request.SupplierId, request.PurchaseOrderId.Value, cancellationToken);
             await EnsureInvoiceLinesAsync(connection, transaction, result.SupplierInvoiceId, request, user.Username, cancellationToken);
+            if (hasFixedAssetLines)
+                await EnsureFixedAssetsAsync(connection, transaction, result.SupplierInvoiceId, request, user.Username, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             Console.WriteLine($"SUPPLIER_INVOICE_TRACE: coordinator.CreateInvoiceAsync commit success invoiceId={result.SupplierInvoiceId}");
             audit.Record(user, "SupplierInvoice.Create", request.SourceOperationId, result.SupplierInvoiceId, correlationId);
@@ -111,6 +119,86 @@ public sealed class SupplierFinancialWorkflowCoordinator(
         }
     }
 
+    private static async Task EnsureFixedAssetsAsync(SqlConnection connection, SqlTransaction transaction, int invoiceId, CreateSupplierInvoiceRequestDto request, string createdBy, CancellationToken cancellationToken)
+    {
+        foreach (var (line, index) in request.Lines!.Select((line, index) => (line, index)))
+        {
+            if (!string.Equals(line.ItemType, "FixedAsset", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var lineOperationId = DeriveLineOperationId(request.SourceOperationId, index);
+            var assetName = (line.ItemDescription ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(assetName))
+                throw new InvalidOperationException("Fixed asset name is required.");
+
+            var lineIdCommand = new SqlCommand("SELECT SupplierInvoiceLineId FROM dbo.SupplierInvoiceLines WHERE SupplierInvoiceId=@invoiceId AND SourceOperationId=@operationId", connection, transaction);
+            lineIdCommand.Parameters.AddWithValue("@invoiceId", invoiceId);
+            lineIdCommand.Parameters.AddWithValue("@operationId", lineOperationId);
+            await using (lineIdCommand)
+            {
+                var lineId = await lineIdCommand.ExecuteScalarAsync(cancellationToken);
+                if (lineId is null)
+                    throw new InvalidOperationException("Fixed asset supplier invoice line was not created.");
+
+                var assetCommand = new SqlCommand(@"
+IF EXISTS (SELECT 1 FROM dbo.FixedAssets WITH(UPDLOCK,HOLDLOCK) WHERE SourceOperationId=@operationId)
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM dbo.FixedAssets
+        WHERE SourceOperationId=@operationId
+          AND SupplierId=@supplierId
+          AND SupplierInvoiceId=@invoiceId
+          AND SupplierInvoiceLineId=@lineId
+          AND AssetName=@assetName
+          AND Category=@category
+          AND OriginalValue=@originalValue
+          AND Quantity=@quantity
+          AND AcquisitionDate=@acquisitionDate
+          AND Status=N'Active')
+        THROW 52721, N'FIXED_ASSET_IDEMPOTENCY_CONFLICT', 1;
+END
+ELSE
+BEGIN
+    INSERT dbo.FixedAssets
+        (AssetName,Category,Description,OriginalValue,Quantity,AcquisitionDate,Status,ReferenceNumber,
+         SupplierId,SupplierInvoiceId,SupplierInvoiceLineId,SourceOperationId,CreatedBy)
+    VALUES
+        (@assetName,@category,@description,@originalValue,@quantity,@acquisitionDate,N'Active',@referenceNumber,
+         @supplierId,@invoiceId,@lineId,@operationId,@createdBy);
+END;", connection, transaction);
+
+                assetCommand.Parameters.AddWithValue("@operationId", lineOperationId);
+                assetCommand.Parameters.AddWithValue("@supplierId", request.SupplierId);
+                assetCommand.Parameters.AddWithValue("@invoiceId", invoiceId);
+                assetCommand.Parameters.AddWithValue("@lineId", lineId);
+                assetCommand.Parameters.AddWithValue("@assetName", assetName);
+                assetCommand.Parameters.AddWithValue("@category", string.IsNullOrWhiteSpace(line.ProductType) ? "Fixed Asset" : line.ProductType.Trim());
+                assetCommand.Parameters.AddWithValue("@description", string.IsNullOrWhiteSpace(line.ItemDescription) ? (object)DBNull.Value : line.ItemDescription.Trim());
+                var originalValue = decimal.Round(line.Quantity * line.UnitCost, 2, MidpointRounding.AwayFromZero);
+                var originalValueParameter = assetCommand.Parameters.Add("@originalValue", SqlDbType.Decimal);
+                originalValueParameter.Precision = 18;
+                originalValueParameter.Scale = 2;
+                originalValueParameter.Value = originalValue;
+                var quantityParameter = assetCommand.Parameters.Add("@quantity", SqlDbType.Decimal);
+                quantityParameter.Precision = 18;
+                quantityParameter.Scale = 6;
+                quantityParameter.Value = line.Quantity;
+                assetCommand.Parameters.AddWithValue("@acquisitionDate", request.InvoiceDate.ToDateTime(TimeOnly.MinValue));
+                assetCommand.Parameters.AddWithValue("@referenceNumber", request.InvoiceNumber);
+                assetCommand.Parameters.AddWithValue("@createdBy", createdBy);
+
+                try
+                {
+                    await assetCommand.ExecuteNonQueryAsync(cancellationToken);
+                }
+                catch (SqlException exception) when (exception.Number == 52721)
+                {
+                    throw new InvalidOperationException(exception.Message, exception);
+                }
+            }
+        }
+    }
+
     private static async Task EnsureInvoicePurchaseOrderAsync(SqlConnection connection, SqlTransaction transaction, int invoiceId, int supplierId, int purchaseOrderId, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand("UPDATE dbo.SupplierInvoices SET PurchaseOrderId=@purchaseOrderId WHERE SupplierInvoiceId=@invoiceId AND SupplierId=@supplierId AND PurchaseOrderId IS NULL AND EXISTS (SELECT 1 FROM dbo.PurchaseOrders WHERE PurchaseOrderId=@purchaseOrderId AND SupplierId=@supplierId);", connection, transaction);
@@ -141,6 +229,9 @@ public sealed class SupplierFinancialWorkflowCoordinator(
         {
             var line = request.Lines[index];
             var operationId = DeriveLineOperationId(request.SourceOperationId, index);
+            var isFixedAsset = string.Equals(line.ItemType, "FixedAsset", StringComparison.OrdinalIgnoreCase);
+            if (isFixedAsset && line.InventoryItemId.HasValue)
+                throw new InvalidOperationException("Fixed assets cannot be linked to InventoryItems.");
 
             var columns = new List<string>
             {
@@ -219,7 +310,7 @@ END";
 
             await using var command = new SqlCommand(idempotencySql, connection, transaction);
             command.Parameters.AddWithValue("@invoiceId", invoiceId);
-            command.Parameters.AddWithValue("@itemId", line.InventoryItemId ?? (object)DBNull.Value);
+            command.Parameters.AddWithValue("@itemId", isFixedAsset ? (object)DBNull.Value : line.InventoryItemId ?? (object)DBNull.Value);
             command.Parameters.AddWithValue("@description", (line.ItemDescription ?? string.Empty).Trim());
             command.Parameters.AddWithValue("@itemType", line.ItemType.Trim());
             command.Parameters.AddWithValue("@supplierItemCode", string.IsNullOrWhiteSpace(line.SupplierItemCode) ? DBNull.Value : line.SupplierItemCode.Trim());
