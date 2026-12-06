@@ -38,6 +38,7 @@ abstract final class WorkspaceRouteIds {
 WorkspaceRouteDefinition workspaceDefinition({
   required String routeId,
   required String title,
+  int? moduleIndex,
   required IconData icon,
   required WorkspaceScreenFactory factory,
   WorkspaceStatePolicy statePolicy = WorkspaceStatePolicy.keepAlive,
@@ -48,6 +49,7 @@ WorkspaceRouteDefinition workspaceDefinition({
   return WorkspaceRouteDefinition(
     routeId: routeId,
     title: title,
+    moduleIndex: moduleIndex,
     icon: icon,
     factory: factory,
     statePolicy: statePolicy,

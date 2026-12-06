@@ -155,8 +155,10 @@ class ProtectedAreasKeyController extends ChangeNotifier {
       ),
     );
 
-    passwordController.dispose();
-    confirmController.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      passwordController.dispose();
+      confirmController.dispose();
+    });
 
     if (result == true) {
       unlock();
@@ -241,7 +243,10 @@ class ProtectedAreasKeyController extends ChangeNotifier {
       ),
     );
 
-    passwordController.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      passwordController.dispose();
+    });
+
     if (result == true) {
       unlock();
       return true;

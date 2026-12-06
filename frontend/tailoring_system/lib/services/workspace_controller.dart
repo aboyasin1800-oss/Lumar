@@ -53,6 +53,7 @@ class WorkspaceRouteDefinition {
   const WorkspaceRouteDefinition({
     required this.routeId,
     required this.title,
+    this.moduleIndex,
     required this.icon,
     required this.factory,
     this.statePolicy = WorkspaceStatePolicy.keepAlive,
@@ -63,6 +64,7 @@ class WorkspaceRouteDefinition {
 
   final String routeId;
   final String title;
+  final int? moduleIndex;
   final IconData icon;
   final WorkspaceScreenFactory factory;
   final WorkspaceStatePolicy statePolicy;

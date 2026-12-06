@@ -245,6 +245,7 @@ WorkspaceRouteDefinition _indexedWorkspaceDefinition({
 }) {
   return workspaceDefinition(
     routeId: routeId,
+    moduleIndex: index,
     title: title,
     icon: icon,
     statePolicy: statePolicy,
@@ -257,6 +258,22 @@ WorkspaceRouteDefinition _indexedWorkspaceDefinition({
       workspaceController: context.controller,
     ),
   );
+}
+
+WorkspaceRouteDefinition? resolveWorkspaceRouteForModule(int moduleIndex) {
+  for (final destination in workspaceRegistry) {
+    if (destination.moduleIndex == moduleIndex) return destination;
+  }
+  return null;
+}
+
+Map<int, WorkspaceRouteDefinition> get dashboardModuleRoutes {
+  final routes = <int, WorkspaceRouteDefinition>{};
+  for (final destination in workspaceRegistry) {
+    final moduleIndex = destination.moduleIndex;
+    if (moduleIndex != null) routes[moduleIndex] = destination;
+  }
+  return routes;
 }
 
 final workspaceRegistry = <WorkspaceRouteDefinition>[
@@ -504,6 +521,44 @@ final workspaceRegistry = <WorkspaceRouteDefinition>[
       statePolicy: WorkspaceStatePolicy.keepAlive),
 ];
 
+const dashboardModuleIndices = <int>[
+  1,
+  2,
+  3,
+  4,
+  5,
+  19,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11,
+  12,
+  41,
+  13,
+  24,
+  25,
+  26,
+  27,
+  28,
+  29,
+  30,
+  31,
+  32,
+  33,
+  34,
+  35,
+  36,
+  15,
+  16,
+  17,
+  18,
+  20,
+  21,
+  22,
+];
+
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({this.workspace, super.key});
 
@@ -555,43 +610,6 @@ class DashboardScreen extends StatelessWidget {
     41: Color(0xFFEF4444),
   };
 
-  static const _modules = <int>[
-    1,
-    2,
-    3,
-    4,
-    5,
-    19,
-    6,
-    7,
-    8,
-    9,
-    10,
-    11,
-    12,
-    13,
-    24,
-    25,
-    26,
-    27,
-    28,
-    29,
-    30,
-    31,
-    32,
-    33,
-    34,
-    35,
-    36,
-    15,
-    16,
-    17,
-    18,
-    20,
-    21,
-    22,
-    41,
-  ];
   @override
   Widget build(BuildContext context) {
     final isLightMode = Theme.of(context).brightness == Brightness.light;
@@ -608,9 +626,9 @@ class DashboardScreen extends StatelessWidget {
         mainAxisSpacing: 16,
         crossAxisSpacing: 16,
       ),
-      itemCount: _modules.length + 1,
+      itemCount: dashboardModuleIndices.length + 1,
       itemBuilder: (context, index) {
-        if (index == _modules.length) {
+        if (index == dashboardModuleIndices.length) {
           return Column(
             children: [
               Expanded(
@@ -642,8 +660,11 @@ class DashboardScreen extends StatelessWidget {
             ],
           );
         }
-        final moduleIndex = _modules[index];
-        final destination = workspaceRegistry[moduleIndex];
+        final moduleIndex = dashboardModuleIndices[index];
+        final destination = resolveWorkspaceRouteForModule(moduleIndex);
+        if (destination == null) {
+          return const SizedBox.shrink();
+        }
         final cardTitle = switch (moduleIndex) {
           24 => 'الإحالات',
           30 => 'الولاء والنقاط',

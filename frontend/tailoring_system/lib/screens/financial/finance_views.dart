@@ -1063,8 +1063,11 @@ class _CashAccountsScreenState extends State<CashAccountsScreen> {
   late Future<(List<CashAccount>, List<CashMovement>, CashReconciliation)>
       future;
   late final FinanceRepository repository;
-  bool get _canFundCapital =>
-      ((_auth.user?.role ?? '').trim() == 'System Administrator');
+  bool get _canFundCapital {
+    final role = (_auth.user?.role ?? '').trim().toLowerCase();
+    return role == 'admin' || role == 'system administrator';
+  }
+
   AuthState get _auth => widget.auth ?? AuthState.instance;
   @override
   void initState() {
