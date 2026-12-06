@@ -111,7 +111,8 @@ class _ReadySalesScreenState extends State<ReadySalesScreen> {
   }
 
   Future<void> _loadGeneralCashAccountDefault() async {
-    final generalCashAccount = await FinanceRepository().resolveGeneralCashAccount(
+    final generalCashAccount =
+        await FinanceRepository().resolveGeneralCashAccount(
       requireReceiptEnabled: true,
     );
     if (!mounted || generalCashAccount == null) return;
@@ -353,7 +354,11 @@ class _ReadySalesScreenState extends State<ReadySalesScreen> {
     try {
       final font = await DocumentPrintSupport.loadArabicFont();
       final header = await DocumentPrintSupport.loadHeaderSettings(_baseUrl);
-      final headerWidget = await DocumentPrintSupport.buildHeader(header, font);
+      final headerWidget = await DocumentPrintSupport.buildHeader(
+        header,
+        font,
+        pageFormat: DocumentPrintSupport.a5Portrait,
+      );
       final lines = (result['items'] as List<dynamic>? ?? const [])
           .cast<Map<String, dynamic>>();
       final totalAmount = (result['totalAmount'] as num?)?.toDouble() ?? 0;

@@ -115,6 +115,20 @@ class DocumentPrintSupport {
         marginAll: measurementCardMarginMm * PdfPageFormat.mm,
       );
 
+  static const PdfPageFormat tailoringDocumentPortrait = PdfPageFormat(
+    148 * PdfPageFormat.mm,
+    210 * PdfPageFormat.mm,
+    marginAll: 8 * PdfPageFormat.mm,
+  );
+
+  static double printableWidthFor(PdfPageFormat pageFormat) =>
+      pageFormat.availableWidth;
+
+  static double headerImageWidthFor(PdfPageFormat pageFormat) {
+    final isMeasurementCard = pageFormat.width == measurementCardPortrait.width;
+    return printableWidthFor(pageFormat) * (isMeasurementCard ? 0.94 : 0.92);
+  }
+
   static String firstAvailableString(Iterable<dynamic> values) {
     for (final value in values) {
       final text = value?.toString().trim();
@@ -322,17 +336,22 @@ class DocumentPrintSupport {
   static Future<pw.Widget> buildHeader(
     DocumentPrintHeader header,
     pw.Font font, {
-    double imageHeight = 44,
+    required PdfPageFormat pageFormat,
   }) async {
     if (header.useImage) {
       final bytes = await _readImageBytes(header.imageValue);
       if (bytes != null && bytes.isNotEmpty) {
+        final maxWidth = headerImageWidthFor(pageFormat);
         return pw.Directionality(
           textDirection: pw.TextDirection.rtl,
           child: pw.Container(
-            height: imageHeight,
+            width: maxWidth,
             alignment: pw.Alignment.center,
-            child: pw.Image(pw.MemoryImage(bytes), fit: pw.BoxFit.contain),
+            child: pw.Image(
+              pw.MemoryImage(bytes),
+              width: maxWidth,
+              fit: pw.BoxFit.contain,
+            ),
           ),
         );
       }
@@ -413,6 +432,9 @@ class DocumentPrintSupport {
         return data.buffer.asUint8List();
       }
       if (safe.startsWith('/') || safe.startsWith('document-assets/')) {
+        final cached = await _readCachedHeaderImage(safe);
+        if (cached != null) return cached;
+
         final baseUrl = const String.fromEnvironment(
           'LUMAR_API_URL',
           defaultValue: 'http://127.0.0.1:5093',

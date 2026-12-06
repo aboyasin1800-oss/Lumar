@@ -23,7 +23,7 @@ public sealed class FinanceRepository(ReadOnlySqlConnectionFactory connections) 
                si.InvoiceNumber, fa.SupplierInvoiceLineId, fa.CreatedAt
         FROM dbo.FixedAssets fa
         INNER JOIN dbo.Suppliers s ON s.SupplierId = fa.SupplierId
-        INNER JOIN dbo.SupplierFinancialInvoices si ON si.SupplierInvoiceId = fa.SupplierInvoiceId
+        INNER JOIN dbo.SupplierInvoices si ON si.SupplierInvoiceId = fa.SupplierInvoiceId
         ORDER BY fa.CreatedAt DESC, fa.FixedAssetId DESC
         """, null, r => new FixedAssetDto(r.GetInt64(0), r.GetString(1), r.GetString(2), r.NullableString("Description"), r.GetDecimal(4), r.GetDecimal(5), r.GetDateTime(6), r.GetString(7), r.GetString(8), r.GetInt32(9), r.GetString(10), r.GetInt32(11), r.GetString(12), r.GetInt64(13), r.GetDateTime(14)), ct);
     public Task<IReadOnlyList<FinancialTransactionDto>> GetTransactionsAsync(CancellationToken ct) => QueryAsync("SELECT FinancialTransactionId, ReferenceNumber, TransactionType, Amount, Description, CreatedAt FROM dbo.FinancialTransactions ORDER BY CreatedAt DESC, FinancialTransactionId DESC", null, r => new FinancialTransactionDto(r.GetInt32(0), r.GetString(1), r.GetString(2), r.GetDecimal(3), r.NullableString("Description"), r.GetDateTime(5)), ct);

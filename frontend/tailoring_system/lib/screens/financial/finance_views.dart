@@ -9,6 +9,7 @@ import '../../core/theme/app_breakpoints.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../models/finance_models.dart';
+import '../../models/payroll_models.dart';
 import '../../providers/finance_provider.dart';
 import '../../repositories/finance_repository.dart';
 import '../../repositories/payroll_repository.dart';
@@ -1350,7 +1351,29 @@ class _FixedAssetsTabState extends State<_FixedAssetsTab> {
             if (snapshot.connectionState != ConnectionState.done) {
               return const Center(child: CircularProgressIndicator());
             }
-            if (snapshot.hasError) return _ErrorPanel(onRetry: reload);
+            if (snapshot.hasError) {
+              final error = snapshot.error;
+              final status =
+                  error is FinanceApiException ? error.statusCode : null;
+              return Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.cloud_off_outlined, size: 42),
+                    const SizedBox(height: 10),
+                    Text(status == null
+                        ? 'تعذر تحميل الأصول الثابتة.'
+                        : 'تعذر تحميل الأصول الثابتة. HTTP $status'),
+                    const SizedBox(height: 10),
+                    FilledButton.icon(
+                      onPressed: reload,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('إعادة المحاولة'),
+                    ),
+                  ],
+                ),
+              );
+            }
             final assets = snapshot.data ?? const <FixedAsset>[];
             if (assets.isEmpty) {
               return const Center(child: Text('لا توجد أصول ثابتة مسجلة بعد.'));
@@ -2517,6 +2540,148 @@ class _EnterpriseExpensesTabState extends State<_EnterpriseExpensesTab> {
     if (saved == true && mounted) reload();
   }
 
+  bool _within24Hours(EnterpriseExpenseSummary item) {
+    if (item.status != 'Posted') return false;
+    return DateTime.now()
+            .toUtc()
+            .difference(item.firstSavedAt.toUtc())
+            .inHours <
+        24;
+  }
+
+  Future<void> _editExpense(EnterpriseExpenseSummary item) async {
+    final amountController =
+        TextEditingController(text: item.amount.toStringAsFixed(2));
+    final detailsController = TextEditingController(text: item.details);
+    final notesController = TextEditingController(text: item.notes ?? '');
+    var expenseDate = item.expenseDate;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('تعديل المصروف'),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: amountController,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'المبلغ'),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final picked = await showDatePicker(
+                      context: dialogContext,
+                      initialDate: expenseDate,
+                      firstDate: DateTime(2020),
+                      lastDate: DateTime(2100),
+                    );
+                    if (picked != null)
+                      setDialogState(() => expenseDate = picked);
+                  },
+                  icon: const Icon(Icons.calendar_month_outlined),
+                  label: Text(_date.format(expenseDate)),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                    controller: detailsController,
+                    decoration: const InputDecoration(labelText: 'التفاصيل')),
+                const SizedBox(height: 8),
+                TextField(
+                    controller: notesController,
+                    decoration: const InputDecoration(labelText: 'الملاحظة')),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('إلغاء')),
+            FilledButton(
+              onPressed: () async {
+                final amount =
+                    double.tryParse(amountController.text.trim()) ?? 0;
+                final details = detailsController.text.trim();
+                if (amount <= 0 || details.isEmpty) return;
+                try {
+                  await repository.editEnterpriseExpense(
+                    id: item.id,
+                    amount: amount,
+                    expenseDate: expenseDate,
+                    details: details,
+                    notes: notesController.text.trim().isEmpty
+                        ? null
+                        : notesController.text.trim(),
+                  );
+                  if (dialogContext.mounted)
+                    Navigator.of(dialogContext).pop(true);
+                } catch (error) {
+                  if (dialogContext.mounted) {
+                    ScaffoldMessenger.of(dialogContext).showSnackBar(
+                        SnackBar(content: Text(error.toString())));
+                  }
+                }
+              },
+              child: const Text('حفظ التعديل'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    amountController.dispose();
+    detailsController.dispose();
+    notesController.dispose();
+    if (saved == true && mounted) reload();
+  }
+
+  Future<void> _reverseExpense(EnterpriseExpenseSummary item) async {
+    final reasonController = TextEditingController();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('عكس المصروف'),
+        content: TextField(
+          controller: reasonController,
+          decoration: const InputDecoration(labelText: 'سبب العكس'),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('إلغاء')),
+          FilledButton(
+            onPressed: () async {
+              final reason = reasonController.text.trim();
+              if (reason.isEmpty) return;
+              try {
+                await repository.reverseEnterpriseExpense(
+                  id: item.id,
+                  sourceOperationId: item.sourceOperationId,
+                  reason: reason,
+                );
+                if (dialogContext.mounted)
+                  Navigator.of(dialogContext).pop(true);
+              } catch (error) {
+                if (dialogContext.mounted) {
+                  ScaffoldMessenger.of(dialogContext)
+                      .showSnackBar(SnackBar(content: Text(error.toString())));
+                }
+              }
+            },
+            child: const Text('تأكيد العكس'),
+          ),
+        ],
+      ),
+    );
+    reasonController.dispose();
+    if (saved == true && mounted) reload();
+  }
+
   @override
   Widget build(BuildContext context) => FutureBuilder<
           ({
@@ -2574,7 +2739,35 @@ class _EnterpriseExpensesTabState extends State<_EnterpriseExpensesTab> {
                                     subtitle: Text(
                                       '${item.referenceNumber} • ${item.status == 'Posted' ? 'معتمد' : 'معكوس'}',
                                     ),
-                                    trailing: Text(_money.format(item.amount)),
+                                    trailing: SizedBox(
+                                      width: 150,
+                                      child: Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.end,
+                                        children: [
+                                          Text(_money.format(item.amount)),
+                                          if (_within24Hours(item))
+                                            PopupMenuButton<String>(
+                                              tooltip: 'إجراءات المصروف',
+                                              onSelected: (value) async {
+                                                if (value == 'edit') {
+                                                  await _editExpense(item);
+                                                } else if (value == 'reverse') {
+                                                  await _reverseExpense(item);
+                                                }
+                                              },
+                                              itemBuilder: (_) => const [
+                                                PopupMenuItem(
+                                                    value: 'edit',
+                                                    child: Text('تعديل')),
+                                                PopupMenuItem(
+                                                    value: 'reverse',
+                                                    child: Text('عكس')),
+                                              ],
+                                            ),
+                                        ],
+                                      ),
+                                    ),
                                   ),
                                 ),
                               )
@@ -2597,6 +2790,15 @@ class _EmployeeExpenseShortcutTab extends StatefulWidget {
 class _EmployeeExpenseShortcutTabState
     extends State<_EmployeeExpenseShortcutTab> {
   final employeeId = TextEditingController();
+  PayrollEmployee? selectedEmployee;
+  late Future<List<PayrollEmployee>> employeesFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    employeesFuture = PayrollRepository().getEmployees();
+  }
+
   final amount = TextEditingController();
   final notes = TextEditingController();
   final cashAccountId = TextEditingController(text: '1');
@@ -2613,7 +2815,7 @@ class _EmployeeExpenseShortcutTabState
   }
 
   Future<void> save() async {
-    final id = int.tryParse(employeeId.text.trim()) ?? 0;
+    final id = selectedEmployee?.id ?? 0;
     final value = double.tryParse(amount.text.trim()) ?? 0;
     final cashId = int.tryParse(cashAccountId.text.trim()) ?? 0;
     if (id <= 0 || value <= 0 || cashId <= 0) {
@@ -2654,8 +2856,50 @@ class _EmployeeExpenseShortcutTabState
       ListView(padding: const EdgeInsets.all(12), children: [
         TextField(
             controller: employeeId,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'معرف الموظف الرسمي')),
+            onChanged: (_) => setState(() => selectedEmployee = null),
+            decoration: const InputDecoration(
+                labelText: 'بحث الموظف بالاسم أو الهوية الرسمية')),
+        const SizedBox(height: 8),
+        FutureBuilder<List<PayrollEmployee>>(
+          future: employeesFuture,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done) {
+              return const LinearProgressIndicator();
+            }
+            if (snapshot.hasError) {
+              return const Text('تعذر تحميل قائمة الموظفين.');
+            }
+            final query = employeeId.text.trim().toLowerCase();
+            final employees = (snapshot.data ?? const <PayrollEmployee>[])
+                .where((employee) =>
+                    query.isEmpty ||
+                    employee.name.toLowerCase().contains(query) ||
+                    employee.code.toLowerCase().contains(query))
+                .take(8)
+                .toList(growable: false);
+            if (employees.isEmpty) {
+              return const Text('لا توجد نتائج مطابقة.');
+            }
+            return Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: employees.map((employee) {
+                final selected = selectedEmployee?.id == employee.id;
+                return ChoiceChip(
+                  selected: selected,
+                  label: Text('${employee.name} • ${employee.code}'),
+                  onSelected: (_) => setState(() {
+                    selectedEmployee = employee;
+                    employeeId.text = '${employee.name} • ${employee.code}';
+                    employeeId.selection = TextSelection.collapsed(
+                      offset: employeeId.text.length,
+                    );
+                  }),
+                );
+              }).toList(growable: false),
+            );
+          },
+        ),
         const SizedBox(height: 8),
         SegmentedButton<String>(
             segments: const [

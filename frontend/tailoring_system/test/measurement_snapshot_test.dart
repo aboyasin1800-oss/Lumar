@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pdf/pdf.dart';
 import 'package:tailoring_system/core/document_printing.dart';
 import 'package:tailoring_system/core/measurement_snapshot.dart';
 import 'package:tailoring_system/screens/printing_screen.dart';
@@ -148,7 +149,15 @@ void main() {
     final cases = <int, List<String>>{
       5: ['الطول', 'الكتف', 'اليد', 'وسع الصدر', 'وسع البطن'],
       6: ['الطول', 'الكتف', 'اليد', 'وسع الصدر', 'وسع البطن', 'فتحة اليد'],
-      7: ['الطول', 'الكتف', 'اليد', 'وسع الصدر', 'وسع البطن', 'فتحة اليد', 'وسع المرفق'],
+      7: [
+        'الطول',
+        'الكتف',
+        'اليد',
+        'وسع الصدر',
+        'وسع البطن',
+        'فتحة اليد',
+        'وسع المرفق'
+      ],
       10: [
         'الطول',
         'الكتف',
@@ -221,13 +230,17 @@ void main() {
     }
   });
 
-    test('measurement card keeps the approved 3x6 inch portrait sizing', () {
-    expect(DocumentPrintSupport.measurementCardPortrait.width,
-        closeTo(3 * 72, 0.1));
-    expect(DocumentPrintSupport.measurementCardPortrait.height,
-      closeTo(6 * 72, 0.1));
-    expect(DocumentPrintSupport.measurementCardPortrait.width,
-        lessThan(DocumentPrintSupport.measurementCardPortrait.height));
+  test('measurement card keeps the approved 3x6 inch portrait sizing', () {
+    final pageFormat = DocumentPrintSupport.measurementCardPortrait;
+    expect(pageFormat.width, closeTo(3 * 72, 0.1));
+    expect(pageFormat.height, closeTo(6 * 72, 0.1));
+    expect(pageFormat.width, lessThan(pageFormat.height));
+
+    final printableWidth = DocumentPrintSupport.printableWidthFor(pageFormat);
+    final headerWidth = DocumentPrintSupport.headerImageWidthFor(pageFormat);
+    expect(printableWidth,
+        closeTo(pageFormat.width - 2 * 4 * PdfPageFormat.mm, 0.1));
+    expect(headerWidth, closeTo(printableWidth * 0.94, 0.1));
   });
 
   test('single and bulk measurement cards render only official catalog values',
@@ -256,36 +269,51 @@ void main() {
       'consumption': 29.5,
       'consumptionUnit': 'بوصة',
       'measurementSnapshot': {
-        'الطول': 54, 'الكتف': 17, 'اليد': 24, 'وسع الصدر': 21,
-        'وسع البطن': 22, 'فتحة اليد': 7, 'وسع المرفق': 9, 'عرض الكتف': 18,
-        'طول الجيب': 8, 'عرض الخاصرة': 19, 'محيط الرقبة': 15,
-        'محيط المعصم': 9.5, 'العرض الكلي': 44, 'fullCost': 2001.11,
+        'الطول': 54,
+        'الكتف': 17,
+        'اليد': 24,
+        'وسع الصدر': 21,
+        'وسع البطن': 22,
+        'فتحة اليد': 7,
+        'وسع المرفق': 9,
+        'عرض الكتف': 18,
+        'طول الجيب': 8,
+        'عرض الخاصرة': 19,
+        'محيط الرقبة': 15,
+        'محيط المعصم': 9.5,
+        'العرض الكلي': 44,
+        'fullCost': 2001.11,
       },
     };
     final full = {
       ...noRequests,
       'request1': 'تطريز الجيب الأمامي مع إضافة زر احتياطي داخل الجيب.',
       'request2': 'توسيع فتحة اليد وتثبيت البطانة بخياطة داخلية غير ظاهرة.',
-      'specialRequest': 'يرجى مطابقة اللون وتسليم القطعة داخل غلاف مرقم مع الطلب.',
+      'specialRequest':
+          'يرجى مطابقة اللون وتسليم القطعة داخل غلاف مرقم مع الطلب.',
     };
-    Future<List<String>> pages(List<Map<String, dynamic>> cards, bool bulk) async {
+    Future<List<String>> pages(
+        List<Map<String, dynamic>> cards, bool bulk) async {
       final bytes = await renderMeasurementCardPdfForTest(cards,
           header: header, bulk: bulk, copyNumber: 2);
       final pdf = latin1.decode(bytes);
-      expect(RegExp(r'/MediaBox\s*\[\s*0\s+0\s+216\s+432\s*\]')
-          .allMatches(pdf), hasLength(cards.length));
+      expect(RegExp(r'/MediaBox\s*\[\s*0\s+0\s+216\s+432\s*\]').allMatches(pdf),
+          hasLength(cards.length));
       return _pageStreams(pdf, bytes);
     }
 
     final fullPage = (await pages([full], false)).single;
     final plainPage = (await pages([noRequests], false)).single;
-    expect(fullPage == plainPage, isFalse, reason: 'Requests must change the card.');
+    expect(fullPage == plainPage, isFalse,
+        reason: 'Requests must change the card.');
     final bulkFullFirst = await pages([full, noRequests], true);
     final bulkPlainFirst = await pages([noRequests, full], true);
     expect(bulkFullFirst, hasLength(2));
     expect(bulkPlainFirst, hasLength(2));
-    expect(bulkFullFirst.first == fullPage, isTrue, reason: 'Full card differs.');
-    expect(bulkPlainFirst.first == plainPage, isTrue, reason: 'No-request card differs.');
+    expect(bulkFullFirst.first == fullPage, isTrue,
+        reason: 'Full card differs.');
+    expect(bulkPlainFirst.first == plainPage, isTrue,
+        reason: 'No-request card differs.');
 
     const rawBarcode = '{"snapshot":"NOT-A-CATALOG"}';
     final snapshot = <String, dynamic>{
@@ -299,7 +327,8 @@ void main() {
     }..remove('catalogNumber');
     final emptyCatalogPage = (await pages([
       {...barcodeOnly, 'catalogNumber': 'غير محدد'},
-    ], false)).single;
+    ], false))
+        .single;
     final catalogCard = {...barcodeOnly, 'CatalogNumber': 'CAT-0001'};
     final catalogPage = (await pages([catalogCard], false)).single;
     expect(catalogPage, isNot(emptyCatalogPage));
@@ -346,7 +375,8 @@ void main() {
     ]) {
       final changedPage = (await pages([
         {...catalogCard, field: value},
-      ], false)).single;
+      ], false))
+          .single;
       expect(rectangles(changedPage), isNot(rectangles(catalogPage)),
           reason: '$field must change the drawn code, not just text.');
     }
@@ -377,14 +407,16 @@ void main() {
       'fullCost': '150.0',
     };
 
-    final cleaned = extractRealPieceMeasurements(parseMeasurementSnapshot(source));
+    final cleaned =
+        extractRealPieceMeasurements(parseMeasurementSnapshot(source));
     expect(cleaned.containsKey('الطول'), isTrue);
     expect(cleaned.containsKey('الكتف'), isTrue);
     expect(cleaned.containsKey('fullCost'), isFalse);
     expect(cleaned.length, 2);
   });
 
-  test('print metadata accepts PascalCase JSON keys for fabric and requests', () {
+  test('print metadata accepts PascalCase JSON keys for fabric and requests',
+      () {
     final json = {
       'FabricCode': 'FAB-77',
       'FabricType': 'قماش',
@@ -414,17 +446,19 @@ List<String> _pageStreams(String pdf, List<int> bytes) {
       r'(?:^|\n)' '${reference[1]}' r'\s+0\s+obj\s*<<([^>]+)>>\s*stream\r?\n',
     ).firstMatch(pdf)!;
     final dictionary = stream[1]!;
-    final length = int.parse(RegExp(r'/Length\s+(\d+)').firstMatch(dictionary)![1]!);
+    final length =
+        int.parse(RegExp(r'/Length\s+(\d+)').firstMatch(dictionary)![1]!);
     final content = bytes.sublist(stream.end, stream.end + length);
     final decoded = latin1.decode(
-      dictionary.contains('/FlateDecode') ? zlib.decode(content) : content);
+        dictionary.contains('/FlateDecode') ? zlib.decode(content) : content);
     final fonts = <String, String>{};
     return decoded.replaceAllMapped(RegExp(r'/F\d+(?=\s+\d+(?:\.\d+)?\s+Tf)'),
-      (match) => fonts.putIfAbsent(match[0]!, () => '/FONT${fonts.length}'));
+        (match) => fonts.putIfAbsent(match[0]!, () => '/FONT${fonts.length}'));
   }).toList();
 }
 
-_OrderPieceDetailForTest _buildDetailFromJsonForTest(Map<String, dynamic> json) {
+_OrderPieceDetailForTest _buildDetailFromJsonForTest(
+    Map<String, dynamic> json) {
   final snapshotValue = json['MeasurementSnapshot'];
   final measurementMap = parseMeasurementSnapshot(snapshotValue);
 
@@ -459,7 +493,8 @@ _OrderPieceDetailForTest _buildDetailFromJsonForTest(Map<String, dynamic> json) 
     measurementMap['SpecialRequest'],
   ]);
 
-  final deliveryDate = DateTime.tryParse((json['deliveryDate'] ?? '').toString());
+  final deliveryDate =
+      DateTime.tryParse((json['deliveryDate'] ?? '').toString());
 
   return _OrderPieceDetailForTest(
     fabricCode: fabricCode,

@@ -63,20 +63,38 @@ class _PrintingCenterScreenState extends State<PrintingCenterScreen>
   Future<List<_OrderSummary>>? _orders;
   bool _prefetchStarted = false;
 
-  Future<List<_OrderSummary>> _sharedOrders() => _orders ??= _readOrders().onError((error, stack) {
-    _orders = null;
-    Error.throwWithStackTrace(error!, stack);
-  });
+  Future<List<_OrderSummary>> _sharedOrders() =>
+      _orders ??= _readOrders().onError((error, stack) {
+        _orders = null;
+        Error.throwWithStackTrace(error!, stack);
+      });
 
   Future<List<_OrderSummary>> _readOrders() async {
-    final headers = {'Accept':'application/json', if (widget.auth.token?.isNotEmpty == true) 'Authorization':'Bearer ${widget.auth.token}'};
-    final responses = await Future.wait(['customers','orders'].map((path) => http.get(Uri.parse('$_baseUrl/$path'), headers: headers).timeout(const Duration(seconds: 20))));
-    List<Map<String,dynamic>> rows(http.Response response) {
-      if (response.statusCode < 200 || response.statusCode >= 300) throw StateError('تعذر تحميل بيانات الطلبات');
-      return (jsonDecode(response.body) as List).cast<Map<String,dynamic>>();
+    final headers = {
+      'Accept': 'application/json',
+      if (widget.auth.token?.isNotEmpty == true)
+        'Authorization': 'Bearer ${widget.auth.token}'
+    };
+    final responses = await Future.wait(['customers', 'orders'].map((path) =>
+        http
+            .get(Uri.parse('$_baseUrl/$path'), headers: headers)
+            .timeout(const Duration(seconds: 20))));
+    List<Map<String, dynamic>> rows(http.Response response) {
+      if (response.statusCode < 200 || response.statusCode >= 300)
+        throw StateError('تعذر تحميل بيانات الطلبات');
+      return (jsonDecode(response.body) as List).cast<Map<String, dynamic>>();
     }
-    final customers = {for (final row in rows(responses.first)) if (row['customerId'] is num) (row['customerId'] as num).toInt(): _CustomerSnapshot(name: (row['customerName'] ?? '').toString(), phone: (row['phoneNumber'] ?? '').toString())};
-    return rows(responses.last).map((row) => _OrderSummary.fromJson(row, customers)).toList();
+
+    final customers = {
+      for (final row in rows(responses.first))
+        if (row['customerId'] is num)
+          (row['customerId'] as num).toInt(): _CustomerSnapshot(
+              name: (row['customerName'] ?? '').toString(),
+              phone: (row['phoneNumber'] ?? '').toString())
+    };
+    return rows(responses.last)
+        .map((row) => _OrderSummary.fromJson(row, customers))
+        .toList();
   }
 
   @override
@@ -84,14 +102,17 @@ class _PrintingCenterScreenState extends State<PrintingCenterScreen>
     super.initState();
     _activeTabIndex = widget.initialTabIndex.clamp(0, 4);
     _started.add(_activeTabIndex);
-    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _load(_activeTabIndex); });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _load(_activeTabIndex);
+    });
     _tabController =
         TabController(length: 5, initialIndex: _activeTabIndex, vsync: this);
     _tabController.addListener(() {
       if (_tabController.indexIsChanging) return;
       if (_activeTabIndex == _tabController.index) return;
       setState(() => _activeTabIndex = _tabController.index);
-      if (!_ready.contains(_activeTabIndex) && !_busy.contains(_activeTabIndex)) {
+      if (!_ready.contains(_activeTabIndex) &&
+          !_busy.contains(_activeTabIndex)) {
         unawaited(_load(_activeTabIndex));
       }
     });
@@ -108,23 +129,34 @@ class _PrintingCenterScreenState extends State<PrintingCenterScreen>
   Future<void> _load(int index, {bool refresh = false}) async {
     if (!mounted || !_busy.add(index)) return;
     final needsMount = !_started.contains(index);
-    setState(() { _started.add(index); _failed.remove(index); });
+    setState(() {
+      _started.add(index);
+      _failed.remove(index);
+    });
     try {
       if (needsMount) await WidgetsBinding.instance.endOfFrame;
       if (!mounted) return;
-      if (refresh && const {0,1,3}.contains(index) && !_busy.any((other) => other != index && const {0,1,3}.contains(other))) _orders = null;
-      switch(index) {
-        case 0: await _cards.currentState!._loadMeasurementData();
-        case 1: await _receipts.currentState!._load();
-        case 3: await _invoices.currentState!._load();
-        case 4: await _labels.currentState!._refreshLabels();
+      if (refresh &&
+          const {0, 1, 3}.contains(index) &&
+          !_busy.any(
+              (other) => other != index && const {0, 1, 3}.contains(other)))
+        _orders = null;
+      switch (index) {
+        case 0:
+          await _cards.currentState!._loadMeasurementData();
+        case 1:
+          await _receipts.currentState!._load();
+        case 3:
+          await _invoices.currentState!._load();
+        case 4:
+          await _labels.currentState!._refreshLabels();
       }
       if (!mounted) return;
       setState(() => _ready.add(index));
       if (!_prefetchStarted) {
         _prefetchStarted = true;
         WidgetsBinding.instance.addPostFrameCallback((_) async {
-          for (final next in const [0,1,3,4]) {
+          for (final next in const [0, 1, 3, 4]) {
             if (!mounted) return;
             if (next != index && !_ready.contains(next)) await _load(next);
           }
@@ -135,16 +167,25 @@ class _PrintingCenterScreenState extends State<PrintingCenterScreen>
       if (mounted && !_prefetchStarted && !_started.contains(_activeTabIndex)) {
         unawaited(_load(_activeTabIndex));
       }
-    } finally { _busy.remove(index); }
+    } finally {
+      _busy.remove(index);
+    }
   }
 
   Widget _page(int index, Widget child) => Column(children: [
-    if (_failed.contains(index)) TextButton.icon(onPressed: () => _load(index, refresh: true), icon: const Icon(Icons.refresh), label: const Text('تعذر تحميل البيانات. إعادة المحاولة')),
-    Expanded(child: Stack(fit: StackFit.expand, children: [
-      if (_started.contains(index)) Offstage(offstage: !_ready.contains(index), child: child),
-      if (!_ready.contains(index) && !_failed.contains(index)) const Center(child: CircularProgressIndicator()),
-    ])),
-  ]);
+        if (_failed.contains(index))
+          TextButton.icon(
+              onPressed: () => _load(index, refresh: true),
+              icon: const Icon(Icons.refresh),
+              label: const Text('تعذر تحميل البيانات. إعادة المحاولة')),
+        Expanded(
+            child: Stack(fit: StackFit.expand, children: [
+          if (_started.contains(index))
+            Offstage(offstage: !_ready.contains(index), child: child),
+          if (!_ready.contains(index) && !_failed.contains(index))
+            const Center(child: CircularProgressIndicator()),
+        ])),
+      ]);
 
   @override
   Widget build(BuildContext context) {
@@ -200,32 +241,47 @@ class _PrintingCenterScreenState extends State<PrintingCenterScreen>
               child: IndexedStack(
                 index: _activeTabIndex,
                 children: [
-                  _page(0, _MeasurementCardsTab(key: _cards, sharedOrders: _sharedOrders,
-                    active: _activeTabIndex == 0,
-                    orders: const <_OrderSummary>[],
-                    header: const _MeasurementHeaderSettings(
-                        useImage: false,
-                        imageValue: '',
-                        name: 'LUMAR',
-                        location: '',
-                        phone1: '',
-                        phone2: ''),
-                    baseUrl: _baseUrl,
-                    auth: widget.auth,
-                    onRefresh: _refresh,
-                  )),
-                  _page(1, _TailoringOrdersPrintingTab(key: _receipts, sharedOrders: _sharedOrders,
-                      baseUrl: _baseUrl,
-                      auth: widget.auth,
-                      finalInvoice: false)),
+                  _page(
+                      0,
+                      _MeasurementCardsTab(
+                        key: _cards,
+                        sharedOrders: _sharedOrders,
+                        active: _activeTabIndex == 0,
+                        orders: const <_OrderSummary>[],
+                        header: const _MeasurementHeaderSettings(
+                            useImage: false,
+                            imageValue: '',
+                            name: 'LUMAR',
+                            location: '',
+                            phone1: '',
+                            phone2: ''),
+                        baseUrl: _baseUrl,
+                        auth: widget.auth,
+                        onRefresh: _refresh,
+                      )),
+                  _page(
+                      1,
+                      _TailoringOrdersPrintingTab(
+                          key: _receipts,
+                          sharedOrders: _sharedOrders,
+                          baseUrl: _baseUrl,
+                          auth: widget.auth,
+                          finalInvoice: false)),
                   const _PlaceholderTab(
                       title: 'طباعة سندات القبض',
                       subtitle: 'سيتم تنفيذها في المرحلة القادمة.'),
-                    _page(3, _TailoringOrdersPrintingTab(key: _invoices, sharedOrders: _sharedOrders,
-                      baseUrl: _baseUrl, auth: widget.auth, finalInvoice: true)),
-                    _page(4, _FabricRollLabelsTab(key: _labels,
-                      baseUrl: _baseUrl,
-                      auth: widget.auth)),
+                  _page(
+                      3,
+                      _TailoringOrdersPrintingTab(
+                          key: _invoices,
+                          sharedOrders: _sharedOrders,
+                          baseUrl: _baseUrl,
+                          auth: widget.auth,
+                          finalInvoice: true)),
+                  _page(
+                      4,
+                      _FabricRollLabelsTab(
+                          key: _labels, baseUrl: _baseUrl, auth: widget.auth)),
                 ],
               ),
             ),
@@ -238,7 +294,8 @@ class _PrintingCenterScreenState extends State<PrintingCenterScreen>
 
 class _MeasurementCardsTab extends StatefulWidget {
   const _MeasurementCardsTab({
-    super.key, required this.sharedOrders,
+    super.key,
+    required this.sharedOrders,
     required this.active,
     required this.orders,
     required this.header,
@@ -306,16 +363,34 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
         'MeasurementCardPhone1',
         'MeasurementCardPhone2'
       ];
-      final (orders, readyOrdersResponse, headerResponses, _) = await (widget.sharedOrders(), http.get(Uri.parse('${widget.baseUrl}/production/readymade-orders'), headers: _authHeaders).timeout(const Duration(seconds: 20)), Future.wait(headerKeys.map((key) => http.get(
-          Uri.parse(
-              '${widget.baseUrl}/settings/by-key/${Uri.encodeComponent(key)}'),
-            headers: _authHeaders).timeout(const Duration(seconds: 20)))), _refreshUnprintedSummary(propagate: true)).wait;
-          if (readyOrdersResponse.statusCode != 200) throw StateError('تعذر تحميل طلبات الجاهز');
-          final orderList = [...orders, ...(jsonDecode(readyOrdersResponse.body) as List).cast<Map<String,dynamic>>().map(_OrderSummary.fromReadyMadeJson)]..sort((a,b) => b.orderDate.compareTo(a.orderDate));
+      final (orders, readyOrdersResponse, headerResponses, _) = await (
+        widget.sharedOrders(),
+        http
+            .get(Uri.parse('${widget.baseUrl}/production/readymade-orders'),
+                headers: _authHeaders)
+            .timeout(const Duration(seconds: 20)),
+        Future.wait(headerKeys.map((key) => http
+            .get(
+                Uri.parse(
+                    '${widget.baseUrl}/settings/by-key/${Uri.encodeComponent(key)}'),
+                headers: _authHeaders)
+            .timeout(const Duration(seconds: 20)))),
+        _refreshUnprintedSummary(propagate: true)
+      ).wait;
+      if (readyOrdersResponse.statusCode != 200)
+        throw StateError('تعذر تحميل طلبات الجاهز');
+      final orderList = [
+        ...orders,
+        ...(jsonDecode(readyOrdersResponse.body) as List)
+            .cast<Map<String, dynamic>>()
+            .map(_OrderSummary.fromReadyMadeJson)
+      ]..sort((a, b) => b.orderDate.compareTo(a.orderDate));
       final entries = <String, String>{};
       for (var i = 0; i < headerKeys.length; i++) {
         final response = headerResponses[i];
-        if (response.statusCode != 404 && (response.statusCode < 200 || response.statusCode >= 300)) throw StateError('تعذر تحميل رأس البطاقة');
+        if (response.statusCode != 404 &&
+            (response.statusCode < 200 || response.statusCode >= 300))
+          throw StateError('تعذر تحميل رأس البطاقة');
         if (response.statusCode >= 200 && response.statusCode < 300) {
           final decoded = jsonDecode(response.body);
           if (decoded is Map<String, dynamic>)
@@ -339,7 +414,9 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
         _orders = orderList;
         _header = header;
       });
-    } catch (_) { rethrow; }
+    } catch (_) {
+      rethrow;
+    }
   }
 
   @override
@@ -352,15 +429,18 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
 
   Future<void> _restorePendingBulk() async {
     try {
-      final raw = await _secureStorage.read(key: 'lumar_pending_measurement_card_bulk');
+      final raw =
+          await _secureStorage.read(key: 'lumar_pending_measurement_card_bulk');
       if (raw == null || raw.trim().isEmpty || !mounted) return;
       Map<String, dynamic> decoded;
       try {
         final parsed = jsonDecode(raw);
-        if (parsed is! Map<String, dynamic>) throw const FormatException('صيغة دفعة الطباعة غير صالحة');
+        if (parsed is! Map<String, dynamic>)
+          throw const FormatException('صيغة دفعة الطباعة غير صالحة');
         decoded = parsed;
       } on FormatException catch (error) {
-        setState(() => _pendingBulkRestoreError = 'تعذر قراءة دفعة الطباعة المحفوظة: ${error.message}');
+        setState(() => _pendingBulkRestoreError =
+            'تعذر قراءة دفعة الطباعة المحفوظة: ${error.message}');
         return;
       }
       final storedPayload = decoded;
@@ -369,10 +449,11 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
           .map(_BulkPrintPage.fromJson)
           .toList();
       if (pages.isEmpty) return;
-      final pending = (storedPayload['pendingBackendConfirmation'] as List? ?? const [])
-          .whereType<Map<String, dynamic>>()
-          .map(_BulkPrintPage.fromJson)
-          .toList();
+      final pending =
+          (storedPayload['pendingBackendConfirmation'] as List? ?? const [])
+              .whereType<Map<String, dynamic>>()
+              .map(_BulkPrintPage.fromJson)
+              .toList();
       final remaining = (storedPayload['remainingToPrint'] as List? ?? pages)
           .whereType<Map<String, dynamic>>()
           .map(_BulkPrintPage.fromJson)
@@ -387,7 +468,8 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
       await _reconcilePendingBulk();
     } catch (error) {
       if (!mounted) return;
-      setState(() => _pendingBulkRestoreError = 'تعذر الوصول إلى دفعة الطباعة المحفوظة: $error');
+      setState(() => _pendingBulkRestoreError =
+          'تعذر الوصول إلى دفعة الطباعة المحفوظة: $error');
     }
   }
 
@@ -401,22 +483,30 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
             headers: _authHeaders,
             body: jsonEncode({
               'batchRequestId': batchId,
-              'printHistoryIds': _pendingBulkPages.map((page) => page.printHistoryId).toList(),
+              'printHistoryIds':
+                  _pendingBulkPages.map((page) => page.printHistoryId).toList(),
             }),
           )
           .timeout(const Duration(seconds: 20));
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        await _persistPendingBulk(batchId, _pendingBulkPages, status: 'syncFailed');
-        if (mounted) setState(() => _pendingBulkRestoreError = _bulkHttpError(response));
+        await _persistPendingBulk(batchId, _pendingBulkPages,
+            status: 'syncFailed');
+        if (mounted)
+          setState(() => _pendingBulkRestoreError = _bulkHttpError(response));
         return;
       }
       final decoded = jsonDecode(response.body);
       if (decoded is! Map<String, dynamic>) {
-        if (mounted) setState(() => _pendingBulkRestoreError = 'استجابة مصالحة الدفعة غير صالحة.');
+        if (mounted)
+          setState(() =>
+              _pendingBulkRestoreError = 'استجابة مصالحة الدفعة غير صالحة.');
         return;
       }
-      if ((decoded['batchRequestId'] ?? '').toString().toLowerCase() != batchId.toLowerCase()) {
-        if (mounted) setState(() => _pendingBulkRestoreError = 'تعارض: استجابة المصالحة لا تطابق دفعة الطباعة المحلية.');
+      if ((decoded['batchRequestId'] ?? '').toString().toLowerCase() !=
+          batchId.toLowerCase()) {
+        if (mounted)
+          setState(() => _pendingBulkRestoreError =
+              'تعارض: استجابة المصالحة لا تطابق دفعة الطباعة المحلية.');
         return;
       }
 
@@ -432,7 +522,9 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
         final belongs = item['belongsToBatch'] == true;
         reconcileStatus[id] = classification;
         if (classification == 'Completed') completedIds.add(id);
-        if (classification == 'WrongBatch' || classification == 'NotFound' || !belongs) conflict = true;
+        if (classification == 'WrongBatch' ||
+            classification == 'NotFound' ||
+            !belongs) conflict = true;
       }
 
       _pendingBulkReconcileStatus = reconcileStatus;
@@ -442,17 +534,24 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
       if (remaining.isEmpty) {
         await _clearPendingBulk();
       } else {
-        await _persistPendingBulk(batchId, remaining, status: conflict ? 'syncConflict' : 'awaitingConfirmation');
+        await _persistPendingBulk(batchId, remaining,
+            status: conflict ? 'syncConflict' : 'awaitingConfirmation');
         if (mounted && conflict) {
-          setState(() => _pendingBulkRestoreError = 'توجد سجلات تحتاج مراجعة؛ لم تُحذف الدفعة ولا تم اعتمادها تلقائيًا.');
+          setState(() => _pendingBulkRestoreError =
+              'توجد سجلات تحتاج مراجعة؛ لم تُحذف الدفعة ولا تم اعتمادها تلقائيًا.');
         }
       }
     } on http.ClientException {
-      if (mounted) setState(() => _pendingBulkRestoreError = 'فقد الاتصال عند مصالحة الدفعة؛ أبقيت الدفعة محفوظة.');
+      if (mounted)
+        setState(() => _pendingBulkRestoreError =
+            'فقد الاتصال عند مصالحة الدفعة؛ أبقيت الدفعة محفوظة.');
     } on TimeoutException {
-      if (mounted) setState(() => _pendingBulkRestoreError = 'انتهت مهلة مصالحة الدفعة؛ أبقيت الدفعة محفوظة.');
+      if (mounted)
+        setState(() => _pendingBulkRestoreError =
+            'انتهت مهلة مصالحة الدفعة؛ أبقيت الدفعة محفوظة.');
     } catch (error) {
-      if (mounted) setState(() => _pendingBulkRestoreError = 'تعذر مصالحة الدفعة: $error');
+      if (mounted)
+        setState(() => _pendingBulkRestoreError = 'تعذر مصالحة الدفعة: $error');
     }
   }
 
@@ -469,14 +568,16 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
       'batchId': batchId,
       'status': status,
       'pages': pages.map((page) => page.toJson()).toList(),
-      'pendingBackendConfirmation': pending.map((page) => page.toJson()).toList(),
+      'pendingBackendConfirmation':
+          pending.map((page) => page.toJson()).toList(),
       'remainingToPrint': remaining.map((page) => page.toJson()).toList(),
     });
     await _secureStorage.write(
       key: 'lumar_pending_measurement_card_bulk',
       value: payload,
     );
-    final verified = await _secureStorage.read(key: 'lumar_pending_measurement_card_bulk');
+    final verified =
+        await _secureStorage.read(key: 'lumar_pending_measurement_card_bulk');
     if (verified != payload) {
       throw Exception('فشل التحقق من حفظ دفعة الطباعة المحلية.');
     }
@@ -534,10 +635,13 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
     setState(() => _loadingUnprintedSummary = true);
 
     try {
-      final response = await http.get(
-        Uri.parse('${widget.baseUrl}/printing/measurement-card-status-summary'),
-        headers: _authHeaders,
-      ).timeout(const Duration(seconds: 20));
+      final response = await http
+          .get(
+            Uri.parse(
+                '${widget.baseUrl}/printing/measurement-card-status-summary'),
+            headers: _authHeaders,
+          )
+          .timeout(const Duration(seconds: 20));
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw Exception(_readApiError(response));
       }
@@ -853,23 +957,23 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
                   FocusScope.of(dialogContext).previousFocus(),
             },
             child: AlertDialog(
-            title: const Text('إعادة الطباعة'),
-            content: Text(
-              'هذه البطاقة مطبوعة سابقاً. هل تريد إعادة طباعتها؟\n\n'
-              'عدد النسخ المسجلة: $copyCount\nآخر طباعة: $latest',
+              title: const Text('إعادة الطباعة'),
+              content: Text(
+                'هذه البطاقة مطبوعة سابقاً. هل تريد إعادة طباعتها؟\n\n'
+                'عدد النسخ المسجلة: $copyCount\nآخر طباعة: $latest',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(false),
+                  child: const Text('إلغاء'),
+                ),
+                FilledButton(
+                  autofocus: true,
+                  onPressed: () => Navigator.of(dialogContext).pop(true),
+                  child: const Text('متابعة'),
+                ),
+              ],
             ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: const Text('إلغاء'),
-              ),
-              FilledButton(
-                autofocus: true,
-                onPressed: () => Navigator.of(dialogContext).pop(true),
-                child: const Text('متابعة'),
-              ),
-            ],
-          ),
           ),
         ) ??
         false;
@@ -1182,52 +1286,8 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
       if (form == null || !mounted) return;
     }
 
-    final target = await _showPrintOptionsDialog(
-        title: form == null ? 'طباعة بطاقة محددة' : 'إعادة طباعة بطاقة محددة');
-    if (target == null || !mounted) return;
-    await _executePrint(piece, form, target);
-  }
-
-  Future<_PrintTarget?> _showPrintOptionsDialog({required String title}) async {
-    return showModalBottomSheet<_PrintTarget>(
-      context: context,
-      backgroundColor: UiPalette.surfaceCard,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (sheetContext) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  title,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                      fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 12),
-                ListTile(
-                  leading: const Icon(Icons.save_alt_outlined),
-                  title: const Text('حفظ PDF'),
-                  onTap: () =>
-                      Navigator.of(sheetContext).pop(_PrintTarget.savePdf),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.print_outlined),
-                  title: const Text('طباعة على طابعة مكتبية'),
-                  onTap: () => Navigator.of(sheetContext)
-                      .pop(_PrintTarget.officePrinter),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
+    if (!mounted) return;
+    await _executePrint(piece, form, _PrintTarget.officePrinter);
   }
 
   Future<void> _confirmAndPrintAllUnprintedCards() async {
@@ -1241,11 +1301,7 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
       return;
     }
 
-    final target = await _showPrintOptionsDialog(
-        title: 'طباعة جميع البطاقات النشطة غير المطبوعة');
-    if (target == null || !mounted) return;
-
-    await _executeBulkPrint(target);
+    await _executeBulkPrint(_PrintTarget.officePrinter);
   }
 
   Future<void> _executeBulkPrint(_PrintTarget target, {int? orderId}) async {
@@ -1301,7 +1357,9 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
         final key = '${isReadyMade ? 'r' : 't'}:$pieceId';
         if (!copiesByKey.containsKey(key)) continue;
         final item = reserved.firstWhere(
-          (entry) => entry['isReadyMade'] == isReadyMade && (entry['pieceId'] as num?)?.toInt() == pieceId,
+          (entry) =>
+              entry['isReadyMade'] == isReadyMade &&
+              (entry['pieceId'] as num?)?.toInt() == pieceId,
           orElse: () => const <String, dynamic>{},
         );
         if (item.isEmpty) continue;
@@ -1337,36 +1395,20 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
         _header,
       );
 
-      if (target == _PrintTarget.savePdf) {
-        if (!mounted) return;
-        final directoryPath = await _PrintService.resolveSaveDirectory(context);
-        final fullPath = '$directoryPath${Platform.pathSeparator}measurement_cards_${DateTime.now().millisecondsSinceEpoch}.pdf';
-        await File(fullPath).writeAsBytes(bytes);
-      } else if (target == _PrintTarget.officePrinter ||
-          target == _PrintTarget.pdfPreview) {
-        await Printing.layoutPdf(onLayout: (_) async => bytes);
-      }
+      await Printing.layoutPdf(onLayout: (_) async => bytes);
 
       await _persistPendingBulk(
         batchId,
         pages,
-        status: target == _PrintTarget.savePdf
-            ? 'savedPdfAwaitingDecision'
-            : 'printDialogReturned',
+        status: 'printDialogReturned',
       );
-      if (target == _PrintTarget.savePdf) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('تم حفظ PDF فقط؛ الحجوزات بقيت محفوظة ولم تعتمد أي بطاقة مطبوعة.')),
-          );
-        }
-      } else {
-        await _showBulkOutcomeDialog(batchId, pages);
-      }
+      await _showBulkOutcomeDialog(batchId, pages);
       await _refreshUnprintedSummary();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تم تجهيز دفعة بطاقات من ${reserved.length} بطاقة عبر نافذة طباعة واحدة.')),
+        SnackBar(
+            content: Text(
+                'تم تجهيز دفعة بطاقات من ${reserved.length} بطاقة عبر نافذة طباعة واحدة.')),
       );
     } catch (error) {
       if (!mounted) return;
@@ -1591,24 +1633,29 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
     );
   }
 
-  Future<void> _showBulkOutcomeDialog(String batchId, List<_BulkPrintPage> pages) async {
+  Future<void> _showBulkOutcomeDialog(
+      String batchId, List<_BulkPrintPage> pages) async {
     final choice = await showDialog<_BulkOutcome>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => AlertDialog(
         title: const Text('تأكيد نتيجة الطباعة الجماعية'),
-        content: const Text('اختر ما خرج فعليًا من الطابعة. لن يتم اعتماد أي بطاقة قبل هذا التأكيد.'),
+        content: const Text(
+            'اختر ما خرج فعليًا من الطابعة. لن يتم اعتماد أي بطاقة قبل هذا التأكيد.'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(_BulkOutcome.cancelled),
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(_BulkOutcome.cancelled),
             child: const Text('أُلغيت ولم تبدأ'),
           ),
           TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(_BulkOutcome.unknown),
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(_BulkOutcome.unknown),
             child: const Text('النتيجة غير معروفة'),
           ),
           TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(_BulkOutcome.partial),
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(_BulkOutcome.partial),
             child: const Text('توقفت جزئيًا'),
           ),
           FilledButton(
@@ -1624,20 +1671,28 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
       final result = await _confirmBulkPages(batchId, pages);
       if (!result.isSuccess) {
         await _persistPendingBulk(batchId, pages, status: 'syncFailed');
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result.errorMessage)));
+        if (mounted)
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(result.errorMessage)));
         return;
       }
-      final accepted = pages.where((page) => result.acceptedIds.contains(page.printHistoryId)).toList();
-      final remaining = pages.where((page) => !result.acceptedIds.contains(page.printHistoryId)).toList();
+      final accepted = pages
+          .where((page) => result.acceptedIds.contains(page.printHistoryId))
+          .toList();
+      final remaining = pages
+          .where((page) => !result.acceptedIds.contains(page.printHistoryId))
+          .toList();
       if (remaining.isEmpty) {
         await _clearPendingBulk();
       } else {
-        await _persistPendingBulk(batchId, remaining, status: 'partiallyConfirmed');
+        await _persistPendingBulk(batchId, remaining,
+            status: 'partiallyConfirmed');
       }
       await _refreshUnprintedSummary();
       if (accepted.isNotEmpty) await _reloadOpenOrderPrintHistory();
       if (accepted.isNotEmpty && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('اعتمد Backend ${accepted.length} بطاقة مؤكدًا.')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('اعتمد Backend ${accepted.length} بطاقة مؤكدًا.')));
       }
       return;
     }
@@ -1645,10 +1700,14 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
       final result = await _cancelBulkPages(batchId, pages);
       if (!result.isSuccess) {
         await _persistPendingBulk(batchId, pages, status: 'cancelPending');
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result.errorMessage)));
+        if (mounted)
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(result.errorMessage)));
         return;
       }
-      final remaining = pages.where((page) => !result.acceptedIds.contains(page.printHistoryId)).toList();
+      final remaining = pages
+          .where((page) => !result.acceptedIds.contains(page.printHistoryId))
+          .toList();
       if (remaining.isEmpty) {
         await _clearPendingBulk();
       } else {
@@ -1659,9 +1718,12 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
     }
     if (choice == _BulkOutcome.unknown) {
       await _persistPendingBulk(batchId, pages, status: 'awaitingConfirmation');
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('حُفظت النتيجة غير المعروفة؛ لن تعتمد أي بطاقة حتى المراجعة والتأكيد.')),
-      );
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text(
+                  'حُفظت النتيجة غير المعروفة؛ لن تعتمد أي بطاقة حتى المراجعة والتأكيد.')),
+        );
       return;
     }
 
@@ -1692,10 +1754,14 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
                   const SizedBox(height: 10),
                   DropdownButtonFormField<bool>(
                     initialValue: confirmedThroughLast,
-                    decoration: const InputDecoration(labelText: 'آلية التعريف'),
+                    decoration:
+                        const InputDecoration(labelText: 'آلية التعريف'),
                     items: const [
-                      DropdownMenuItem(value: true, child: Text('آخر بطاقة خرجت سليمة')),
-                      DropdownMenuItem(value: false, child: Text('أول بطاقة يجب إعادة الطباعة منها')),
+                      DropdownMenuItem(
+                          value: true, child: Text('آخر بطاقة خرجت سليمة')),
+                      DropdownMenuItem(
+                          value: false,
+                          child: Text('أول بطاقة يجب إعادة الطباعة منها')),
                     ],
                     onChanged: (value) {
                       if (value == null) return;
@@ -1708,7 +1774,10 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
                     decoration: const InputDecoration(labelText: 'رقم الصفحة'),
                     items: [
                       for (final page in pages)
-                        DropdownMenuItem(value: page.pageNumber, child: Text('${page.pageNumber} — ${page.orderNumber} — ${page.trackingCode} — ${page.pieceType}')),
+                        DropdownMenuItem(
+                            value: page.pageNumber,
+                            child: Text(
+                                '${page.pageNumber} — ${page.orderNumber} — ${page.trackingCode} — ${page.pieceType}')),
                     ],
                     onChanged: (value) {
                       if (value != null) setDialogState(() => cutoff = value);
@@ -1719,8 +1788,12 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('إلغاء')), 
-            FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('اعتماد النتيجة الجزئية')),
+            TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('إلغاء')),
+            FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('اعتماد النتيجة الجزئية')),
           ],
         ),
       ),
@@ -1737,7 +1810,9 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('لم تؤكد أي بطاقة؛ بقيت جميع الصفحات للطباعة والاستئناف.')),
+          const SnackBar(
+              content: Text(
+                  'لم تؤكد أي بطاقة؛ بقيت جميع الصفحات للطباعة والاستئناف.')),
         );
       }
       return;
@@ -1761,7 +1836,9 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('لم تؤكد أي بطاقة سليمة؛ بقيت جميع بطاقات الدفعة للطباعة والاستئناف.')),
+          const SnackBar(
+              content: Text(
+                  'لم تؤكد أي بطاقة سليمة؛ بقيت جميع بطاقات الدفعة للطباعة والاستئناف.')),
         );
       }
       return;
@@ -1770,7 +1847,9 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
     final syncResult = await _confirmBulkPages(batchId, physicallyConfirmed);
     if (!syncResult.isSuccess) {
       await _persistPendingBulk(batchId, pages, status: 'syncFailed');
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(syncResult.errorMessage)));
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(syncResult.errorMessage)));
       return;
     }
     final effectivePending = physicallyConfirmed
@@ -1778,20 +1857,27 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
         .toList();
     final effectiveRemaining = remaining;
 
-    final combinedPages = <_BulkPrintPage>[...effectivePending, ...effectiveRemaining];
-    final remappedRemaining = effectiveRemaining.asMap().entries.map((entry) => _BulkPrintPage(
-        pageNumber: entry.key + 1,
-        isReadyMade: entry.value.isReadyMade,
-        pieceId: entry.value.pieceId,
-        printHistoryId: entry.value.printHistoryId,
-        printRequestId: entry.value.printRequestId,
-        copyNumber: entry.value.copyNumber,
-        orderNumber: entry.value.orderNumber,
-        trackingCode: entry.value.trackingCode,
-        pieceType: entry.value.pieceType,
-        pieceNumber: entry.value.pieceNumber,
-        cardJson: entry.value.cardJson,
-      )).toList();
+    final combinedPages = <_BulkPrintPage>[
+      ...effectivePending,
+      ...effectiveRemaining
+    ];
+    final remappedRemaining = effectiveRemaining
+        .asMap()
+        .entries
+        .map((entry) => _BulkPrintPage(
+              pageNumber: entry.key + 1,
+              isReadyMade: entry.value.isReadyMade,
+              pieceId: entry.value.pieceId,
+              printHistoryId: entry.value.printHistoryId,
+              printRequestId: entry.value.printRequestId,
+              copyNumber: entry.value.copyNumber,
+              orderNumber: entry.value.orderNumber,
+              trackingCode: entry.value.trackingCode,
+              pieceType: entry.value.pieceType,
+              pieceNumber: entry.value.pieceNumber,
+              cardJson: entry.value.cardJson,
+            ))
+        .toList();
 
     if (effectivePending.isEmpty && effectiveRemaining.isEmpty) {
       await _clearPendingBulk();
@@ -1805,14 +1891,17 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
       );
       if (effectivePending.isNotEmpty && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('بقيت ${effectivePending.length} بطاقة بانتظار مزامنة Backend ولا تدخل PDF الاستئناف.')),
+          SnackBar(
+              content: Text(
+                  'بقيت ${effectivePending.length} بطاقة بانتظار مزامنة Backend ولا تدخل PDF الاستئناف.')),
         );
       }
       if (effectiveRemaining.isNotEmpty) {
         await _persistPendingBulk(
           batchId,
           combinedPages,
-          status: effectivePending.isEmpty ? 'partiallyConfirmed' : 'syncFailed',
+          status:
+              effectivePending.isEmpty ? 'partiallyConfirmed' : 'syncFailed',
           pendingBackendConfirmation: effectivePending,
           remainingToPrint: remappedRemaining,
         );
@@ -1823,11 +1912,16 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
   }
 
   String _bulkHttpError(http.Response response) {
-    if (response.statusCode == 401) return 'انتهت الجلسة. سجّل الدخول ثم أعد المزامنة.';
-    if (response.statusCode == 403) return 'الصلاحية لا تسمح بتأكيد أو إلغاء هذه الدفعة.';
-    if (response.statusCode == 409) return 'تعارض في الدفعة؛ لم يتم اعتماد أي نتيجة قديمة على دفعة أخرى.';
-    if (response.statusCode == 400) return 'طلب المزامنة غير صالح: ${_readApiError(response)}';
-    if (response.statusCode >= 500) return 'فشل خادم الطباعة مؤقتًا: ${_readApiError(response)}';
+    if (response.statusCode == 401)
+      return 'انتهت الجلسة. سجّل الدخول ثم أعد المزامنة.';
+    if (response.statusCode == 403)
+      return 'الصلاحية لا تسمح بتأكيد أو إلغاء هذه الدفعة.';
+    if (response.statusCode == 409)
+      return 'تعارض في الدفعة؛ لم يتم اعتماد أي نتيجة قديمة على دفعة أخرى.';
+    if (response.statusCode == 400)
+      return 'طلب المزامنة غير صالح: ${_readApiError(response)}';
+    if (response.statusCode >= 500)
+      return 'فشل خادم الطباعة مؤقتًا: ${_readApiError(response)}';
     return 'تعذر مزامنة الدفعة: ${_readApiError(response)}';
   }
 
@@ -1857,10 +1951,13 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
 
       final decoded = jsonDecode(response.body);
       if (decoded is! Map<String, dynamic>) {
-        return const _BulkSyncResult.error('استجابة الخادم لدفعة الطباعة غير صالحة.');
+        return const _BulkSyncResult.error(
+            'استجابة الخادم لدفعة الطباعة غير صالحة.');
       }
-      if ((decoded['batchRequestId'] ?? '').toString().toLowerCase() != batchId.toLowerCase()) {
-        return const _BulkSyncResult.error('استجابة الدفعة لا تطابق BatchRequestId المطلوب.');
+      if ((decoded['batchRequestId'] ?? '').toString().toLowerCase() !=
+          batchId.toLowerCase()) {
+        return const _BulkSyncResult.error(
+            'استجابة الدفعة لا تطابق BatchRequestId المطلوب.');
       }
 
       final confirmed = (decoded['confirmed'] as List? ?? const [])
@@ -1870,8 +1967,10 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
       for (final item in confirmed) {
         final id = (item['printHistoryId'] as num?)?.toInt() ?? 0;
         final status = (item['printStatus'] ?? '').toString();
-        if (id > 0 && requestedIds.contains(id) &&
-            ((confirm && status == 'Completed') || (!confirm && status == 'Failed'))) {
+        if (id > 0 &&
+            requestedIds.contains(id) &&
+            ((confirm && status == 'Completed') ||
+                (!confirm && status == 'Failed'))) {
           accepted.add(id);
         }
       }
@@ -1880,22 +1979,27 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
           .map((item) => item.toString())
           .toList();
       if (accepted.isEmpty && skipped.isNotEmpty) {
-        return _BulkSyncResult.error('لم يعتمد الخادم أي عنصر: ${skipped.join(', ')}');
+        return _BulkSyncResult.error(
+            'لم يعتمد الخادم أي عنصر: ${skipped.join(', ')}');
       }
       return _BulkSyncResult.accepted(accepted.toList(), skipped: skipped);
     } on http.ClientException {
-      return const _BulkSyncResult.error('فقد الاتصال بالخادم. حافظت الدفعة المحلية ويمكن إعادة المزامنة.');
+      return const _BulkSyncResult.error(
+          'فقد الاتصال بالخادم. حافظت الدفعة المحلية ويمكن إعادة المزامنة.');
     } on TimeoutException {
-      return const _BulkSyncResult.error('انتهت مهلة الاتصال بالخادم. لم تُحذف الدفعة المحلية.');
+      return const _BulkSyncResult.error(
+          'انتهت مهلة الاتصال بالخادم. لم تُحذف الدفعة المحلية.');
     } catch (error) {
       return _BulkSyncResult.error('تعذر التحقق من استجابة الخادم: $error');
     }
   }
 
-  Future<_BulkSyncResult> _confirmBulkPages(String batchId, List<_BulkPrintPage> pages) =>
+  Future<_BulkSyncResult> _confirmBulkPages(
+          String batchId, List<_BulkPrintPage> pages) =>
       _syncBulkPages(batchId, pages, confirm: true);
 
-  Future<_BulkSyncResult> _cancelBulkPages(String batchId, List<_BulkPrintPage> pages) =>
+  Future<_BulkSyncResult> _cancelBulkPages(
+          String batchId, List<_BulkPrintPage> pages) =>
       _syncBulkPages(batchId, pages, confirm: false);
 
   Future<void> _resumePendingBulk() async {
@@ -1916,7 +2020,8 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
         return;
       }
       final stillPending = _pendingBackendConfirmation
-          .where((page) => !pendingSync.acceptedIds.contains(page.printHistoryId))
+          .where(
+              (page) => !pendingSync.acceptedIds.contains(page.printHistoryId))
           .toList();
       await _persistPendingBulk(
         _pendingBulkBatchId!,
@@ -1928,54 +2033,52 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
     }
 
     final resumable = _remainingToPrint
-        .where((page) => _pendingBulkReconcileStatus[page.printHistoryId] == 'Reserved'
-            || !_pendingBulkReconcileStatus.containsKey(page.printHistoryId))
+        .where((page) =>
+            _pendingBulkReconcileStatus[page.printHistoryId] == 'Reserved' ||
+            !_pendingBulkReconcileStatus.containsKey(page.printHistoryId))
         .toList();
     if (_pendingBackendConfirmation.isNotEmpty) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('لا يبدأ PDF الاستئناف حتى اكتمال مزامنة البطاقات المعلقة في Backend.')),
+        const SnackBar(
+            content: Text(
+                'لا يبدأ PDF الاستئناف حتى اكتمال مزامنة البطاقات المعلقة في Backend.')),
       );
       return;
     }
     if (resumable.isEmpty) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('لا توجد بطاقات قابلة للاستئناف آمنًا. راجع البطاقات الفاشلة أو المتعارضة من الشاشة الفردية.')),
+        const SnackBar(
+            content: Text(
+                'لا توجد بطاقات قابلة للاستئناف آمنًا. راجع البطاقات الفاشلة أو المتعارضة من الشاشة الفردية.')),
       );
       return;
     }
-    final pieces = resumable.map((page) => _OrderPieceDetail.fromJson(page.cardJson, readyMade: page.isReadyMade)).toList();
+    final pieces = resumable
+        .map((page) => _OrderPieceDetail.fromJson(page.cardJson,
+            readyMade: page.isReadyMade))
+        .toList();
     final copyNumbers = resumable.map((page) => page.copyNumber).toList();
-    final target = await _showPrintOptionsDialog(title: 'استئناف البطاقات غير المؤكدة');
-    if (target == null || !mounted) return;
-    final bytes = await _MeasurementCardPdfGenerator.generateMany(pieces, copyNumbers, _header);
-    if (target == _PrintTarget.savePdf) {
-      if (!mounted) return;
-      final directoryPath = await _PrintService.resolveSaveDirectory(context);
-      final fullPath = '$directoryPath${Platform.pathSeparator}measurement_cards_resume_${DateTime.now().millisecondsSinceEpoch}.pdf';
-      await File(fullPath).writeAsBytes(bytes);
-      await _persistPendingBulk(_pendingBulkBatchId!, resumable, status: 'savedPdfAwaitingDecision');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تم حفظ PDF الاستئناف؛ لم تعتمد البطاقات كطباعة مادية.')),
-        );
-      }
-      return;
-    }
-    if (target == _PrintTarget.officePrinter || target == _PrintTarget.pdfPreview) {
-      await Printing.layoutPdf(onLayout: (_) async => bytes);
-    }
-    await _persistPendingBulk(_pendingBulkBatchId!, resumable, status: 'printDialogReturned');
+    final bytes = await _MeasurementCardPdfGenerator.generateMany(
+        pieces, copyNumbers, _header);
+    await Printing.layoutPdf(onLayout: (_) async => bytes);
+    await _persistPendingBulk(_pendingBulkBatchId!, resumable,
+        status: 'printDialogReturned');
     await _showBulkOutcomeDialog(_pendingBulkBatchId!, resumable);
   }
 
   Widget _buildStatusBar(BuildContext context) {
     final isLight = Theme.of(context).brightness == Brightness.light;
-    final background = isLight ? const Color(0xFFF7FAFA) : UiPalette.surfaceCard;
+    final background =
+        isLight ? const Color(0xFFF7FAFA) : UiPalette.surfaceCard;
     final border = isLight ? const Color(0xFFDDE7E4) : const Color(0xFF3A4A46);
 
-    Widget card({required IconData icon, required String label, required int value, required Color color}) {
+    Widget card(
+        {required IconData icon,
+        required String label,
+        required int value,
+        required Color color}) {
       return Container(
         constraints: const BoxConstraints(minWidth: 150),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -1987,10 +2090,23 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(icon, size: 18, color: color),
           const SizedBox(width: 8),
-          Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            Text(label, style: TextStyle(fontSize: 11, color: isLight ? const Color(0xFF66756F) : const Color(0xFFB8C5C1))),
-            Text('$value', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: isLight ? const Color(0xFF17362E) : Colors.white)),
-          ]),
+          Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(label,
+                    style: TextStyle(
+                        fontSize: 11,
+                        color: isLight
+                            ? const Color(0xFF66756F)
+                            : const Color(0xFFB8C5C1))),
+                Text('$value',
+                    style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color:
+                            isLight ? const Color(0xFF17362E) : Colors.white)),
+              ]),
         ]),
       );
     }
@@ -2006,13 +2122,25 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
           separatorBuilder: (_, __) => const SizedBox(width: 8),
           itemBuilder: (context, index) {
             if (index == 0) {
-              return card(icon: Icons.print_outlined, label: 'البطاقات المطبوعة', value: _allPrintedCards, color: const Color(0xFF2E9D5A));
+              return card(
+                  icon: Icons.print_outlined,
+                  label: 'البطاقات المطبوعة',
+                  value: _allPrintedCards,
+                  color: const Color(0xFF2E9D5A));
             }
             if (index == 1) {
-              return card(icon: Icons.print_disabled_outlined, label: 'البطاقات غير المطبوعة', value: _allUnprintedCards, color: const Color(0xFFE5A63A));
+              return card(
+                  icon: Icons.print_disabled_outlined,
+                  label: 'البطاقات غير المطبوعة',
+                  value: _allUnprintedCards,
+                  color: const Color(0xFFE5A63A));
             }
             final type = _unprintedByType[index - 2];
-            return card(icon: Icons.category_outlined, label: type.productTypeName, value: type.count, color: const Color(0xFF2F6FED));
+            return card(
+                icon: Icons.category_outlined,
+                label: type.productTypeName,
+                value: type.count,
+                color: const Color(0xFF2F6FED));
           },
         ),
       ),
@@ -2062,7 +2190,9 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
                 color: Theme.of(context).colorScheme.errorContainer,
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: Text(_pendingBulkRestoreError!, style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer)),
+              child: Text(_pendingBulkRestoreError!,
+                  style: TextStyle(
+                      color: Theme.of(context).colorScheme.onErrorContainer)),
             ),
           ],
           if (_pendingBulkPages.isNotEmpty) ...[
@@ -2072,7 +2202,8 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
               child: OutlinedButton.icon(
                 onPressed: _resumePendingBulk,
                 icon: const Icon(Icons.restart_alt),
-                label: Text('استئناف دفعة غير محسومة (${_pendingBulkPages.length} بطاقة)'),
+                label: Text(
+                    'استئناف دفعة غير محسومة (${_pendingBulkPages.length} بطاقة)'),
               ),
             ),
           ],
@@ -2164,7 +2295,8 @@ class _BulkPrintPage {
   });
 
   factory _BulkPrintPage.fromJson(Map<String, dynamic> json) {
-    final card = json['cardJson'] as Map<String, dynamic>? ?? const <String, dynamic>{};
+    final card =
+        json['cardJson'] as Map<String, dynamic>? ?? const <String, dynamic>{};
     return _BulkPrintPage(
       pageNumber: (json['pageNumber'] as num?)?.toInt() ?? 1,
       isReadyMade: json['isReadyMade'] == true,
@@ -2193,97 +2325,26 @@ class _BulkPrintPage {
   final Map<String, dynamic> cardJson;
 
   Map<String, dynamic> toJson() => {
-    'pageNumber': pageNumber,
-    'isReadyMade': isReadyMade,
-    'pieceId': pieceId,
-    'printHistoryId': printHistoryId,
-    'printRequestId': printRequestId,
-    'copyNumber': copyNumber,
-    'orderNumber': orderNumber,
-    'trackingCode': trackingCode,
-    'pieceType': pieceType,
-    'pieceNumber': pieceNumber,
-    'cardJson': cardJson,
-  };
+        'pageNumber': pageNumber,
+        'isReadyMade': isReadyMade,
+        'pieceId': pieceId,
+        'printHistoryId': printHistoryId,
+        'printRequestId': printRequestId,
+        'copyNumber': copyNumber,
+        'orderNumber': orderNumber,
+        'trackingCode': trackingCode,
+        'pieceType': pieceType,
+        'pieceNumber': pieceNumber,
+        'cardJson': cardJson,
+      };
 }
 
 enum _PrintTarget {
-  pdfPreview,
-  savePdf,
   officePrinter,
   labelPrinter,
 }
 
 class _PrintService {
-  static const String _defaultPdfSaveRoot =
-      r'D:\تجارب طباعة المقاسات والمستندات';
-
-  static Future<String> _resolveSaveDirectory(BuildContext context) async {
-    final defaultDirectory = Directory(_defaultPdfSaveRoot);
-    if (!await defaultDirectory.exists()) {
-      await defaultDirectory.create(recursive: true);
-    }
-
-    final controller = TextEditingController(text: defaultDirectory.path);
-    if (!context.mounted) return defaultDirectory.path;
-    final selectedPath = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) {
-        final isLight = Theme.of(dialogContext).brightness == Brightness.light;
-        return AlertDialog(
-          backgroundColor:
-              isLight ? const Color(0xFFFFFFFF) : UiPalette.surfaceCard,
-          title: const Text('مسار حفظ ملفات PDF'),
-          content: SizedBox(
-            width: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('اختر مسار الحفظ أو عدّل المسار الافتراضي.'),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: controller,
-                  minLines: 1,
-                  maxLines: 3,
-                  decoration: const InputDecoration(
-                    border: OutlineInputBorder(),
-                    hintText: r'D:\تجارب طباعة المقاسات والمستندات',
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('إلغاء'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final trimmed = controller.text.trim();
-                final targetPath =
-                    trimmed.isNotEmpty ? trimmed : defaultDirectory.path;
-                Navigator.of(dialogContext).pop(targetPath);
-              },
-              child: const Text('حفظ هنا'),
-            ),
-          ],
-        );
-      },
-    );
-
-    final finalPath = (selectedPath ?? defaultDirectory.path).trim();
-    final directory = Directory(finalPath);
-    if (!await directory.exists()) {
-      await directory.create(recursive: true);
-    }
-    return directory.path;
-  }
-
-  static Future<String> resolveSaveDirectory(BuildContext context) =>
-      _PrintService._resolveSaveDirectory(context);
-
   static Future<void> execute({
     required BuildContext context,
     required _OrderPieceDetail piece,
@@ -2293,42 +2354,29 @@ class _PrintService {
   }) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
     switch (target) {
-      case _PrintTarget.pdfPreview:
-        final bytes = await _MeasurementCardPdfGenerator.generate(piece, header,
-            copyNumber: copyNumber);
-        await Printing.layoutPdf(onLayout: (_) => bytes);
-        messenger?.showSnackBar(
-          const SnackBar(content: Text('تم تجهيز معاينة PDF لبطاقة المقاسات.')),
-        );
-        break;
-      case _PrintTarget.savePdf:
-        final bytes = await _MeasurementCardPdfGenerator.generate(piece, header,
-            copyNumber: copyNumber);
-        if (!context.mounted) return;
-        final directoryPath = await _resolveSaveDirectory(context);
-        final fileName =
-            'measurement_card_${DateTime.now().millisecondsSinceEpoch}.pdf';
-        final fullPath = '$directoryPath${Platform.pathSeparator}$fileName';
-        final file = File(fullPath);
-        await file.writeAsBytes(bytes);
-        messenger?.showSnackBar(
-          SnackBar(content: Text('تم حفظ PDF في: $fullPath')),
-        );
-        break;
       case _PrintTarget.officePrinter:
-        final bytes = await _MeasurementCardPdfGenerator.generate(piece, header,
-            copyNumber: copyNumber);
+        final stopwatch = Stopwatch()..start();
+        final bytes = await _MeasurementCardPdfGenerator.generate(
+          piece,
+          header,
+          copyNumber: copyNumber,
+        );
         await Printing.layoutPdf(onLayout: (_) => bytes);
+        debugPrint(
+          '[PrintTiming] measurement_card_total_ms=${stopwatch.elapsedMilliseconds}',
+        );
         messenger?.showSnackBar(
           const SnackBar(
-              content: Text('تم إرسال البطاقة إلى نافذة الطباعة المكتبية.')),
+            content: Text('تم إرسال البطاقة إلى نافذة الطباعة المكتبية.'),
+          ),
         );
         break;
       case _PrintTarget.labelPrinter:
         messenger?.showSnackBar(
           const SnackBar(
             content: Text(
-                'طباعة الملصقات قابلة للتوسعة لاحقاً؛ لا يوجد تكامل فعلي للطابعة الحالية في هذه المرحلة.'),
+              'طباعة الملصقات قابلة للتوسعة لاحقاً؛ لا يوجد تكامل فعلي للطابعة الحالية في هذه المرحلة.',
+            ),
           ),
         );
         break;
@@ -2391,20 +2439,20 @@ class _MeasurementCardPdfGenerator {
         phone2: header.phone2,
       ),
       arabicFont,
-      imageHeight: layout.headerImageHeight,
+      pageFormat: DocumentPrintSupport.measurementCardPortrait,
     );
 
     for (var index = 0; index < pieces.length; index++) {
-      pdf.addPage(
-          _buildPage(pieces[index], copyNumbers[index], headerWidget, arabicFont));
+      pdf.addPage(_buildPage(
+          pieces[index], copyNumbers[index], headerWidget, arabicFont));
     }
 
     return pdf.save();
   }
 
   static Future<Uint8List> generate(
-      _OrderPieceDetail piece, _MeasurementHeaderSettings header,
-      {int copyNumber = 1}) =>
+          _OrderPieceDetail piece, _MeasurementHeaderSettings header,
+          {int copyNumber = 1}) =>
       generateMany([piece], [copyNumber], header);
 
   static pw.Page _buildPage(_OrderPieceDetail piece, int copyNumber,
@@ -2596,218 +2644,216 @@ class _MeasurementCardPdfGenerator {
     final pageFormat = DocumentPrintSupport.measurementCardPortrait;
     return pw.Page(
       pageFormat: pageFormat,
-        build: (pw.Context context) {
-          final rows = <pw.Widget>[];
+      build: (pw.Context context) {
+        final rows = <pw.Widget>[];
 
-          rows.add(pw.Container(
-            padding: const pw.EdgeInsets.only(bottom: 4),
-            child: headerWidget,
-          ));
+        rows.add(pw.Container(
+          padding: const pw.EdgeInsets.only(bottom: 4),
+          child: headerWidget,
+        ));
 
-          rows.add(pw.Divider(height: 6, thickness: 1));
-          if (copyNumber > 1) {
-            rows.add(
-              pw.Align(
-                alignment: pw.Alignment.centerRight,
-                child: pw.Text(
-                  _copyLabel(copyNumber),
-                  textDirection: pw.TextDirection.rtl,
-                  style: pw.TextStyle(
-                    font: arabicFont,
-                    fontSize: 12,
-                    fontWeight: pw.FontWeight.bold,
-                    color: PdfColors.red,
-                  ),
+        rows.add(pw.Divider(height: 6, thickness: 1));
+        if (copyNumber > 1) {
+          rows.add(
+            pw.Align(
+              alignment: pw.Alignment.centerRight,
+              child: pw.Text(
+                _copyLabel(copyNumber),
+                textDirection: pw.TextDirection.rtl,
+                style: pw.TextStyle(
+                  font: arabicFont,
+                  fontSize: 12,
+                  fontWeight: pw.FontWeight.bold,
+                  color: PdfColors.red,
                 ),
               ),
-            );
-          }
+            ),
+          );
+        }
+        rows.add(
+          pw.Container(
+            decoration: pw.BoxDecoration(
+              border: pw.Border.all(width: layout.outerBorderWidth),
+            ),
+            padding: pw.EdgeInsets.all(layout.sectionPadding),
+            child: pw.Row(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Container(
+                  margin: const pw.EdgeInsets.only(top: 20),
+                  width: 60,
+                  child: pw.BarcodeWidget(
+                    barcode: pw.Barcode.qrCode(),
+                    data: qrValue,
+                    width: 60,
+                    height: 60,
+                    drawText: false,
+                  ),
+                ),
+                pw.SizedBox(width: 8),
+                pw.Expanded(
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.end,
+                    children: [
+                      pw.Text(
+                        '/  ${piece.customerName}',
+                        textAlign: pw.TextAlign.right,
+                        textDirection: pw.TextDirection.rtl,
+                        softWrap: false,
+                        maxLines: 1,
+                        style: pw.TextStyle(font: arabicFont, fontSize: 12),
+                      ),
+                      pw.Text('النوع: $typeLabel',
+                          textAlign: pw.TextAlign.right,
+                          textDirection: pw.TextDirection.rtl,
+                          style: pw.TextStyle(font: arabicFont, fontSize: 11)),
+                      pw.Text('الطلب: ${piece.orderNumber}',
+                          textAlign: pw.TextAlign.right,
+                          textDirection: pw.TextDirection.rtl,
+                          style: pw.TextStyle(font: arabicFont, fontSize: 11)),
+                      pw.Text('تاريخ الطلب: ${piece.orderDateText}',
+                          textAlign: pw.TextAlign.right,
+                          textDirection: pw.TextDirection.rtl,
+                          style: pw.TextStyle(font: arabicFont, fontSize: 11)),
+                      pw.Text('الاستلام: ${piece.deliveryDateText}',
+                          textAlign: pw.TextAlign.right,
+                          textDirection: pw.TextDirection.rtl,
+                          style: pw.TextStyle(font: arabicFont, fontSize: 11)),
+                      pw.Text('التتبع: ${piece.trackingCode}',
+                          textAlign: pw.TextAlign.right,
+                          textDirection: pw.TextDirection.rtl,
+                          style: pw.TextStyle(font: arabicFont, fontSize: 11)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+
+        rows.add(
+          pw.Container(
+            decoration: pw.BoxDecoration(border: pw.Border.all(width: 0.8)),
+            padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            child: pw.BarcodeWidget(
+              barcode: pw.Barcode.code128(),
+              data: barcodeValue,
+              width: 140,
+              height: 30,
+              drawText: false,
+            ),
+          ),
+        );
+
+        if (fabricRows.isNotEmpty) {
+          rows.add(
+            pw.Divider(
+              height: layout.dividerHeight,
+              color: const PdfColor.fromInt(0xFF000000),
+            ),
+          );
           rows.add(
             pw.Container(
               decoration: pw.BoxDecoration(
-                border: pw.Border.all(width: layout.outerBorderWidth),
-              ),
+                  border: pw.Border.all(width: layout.innerBorderWidth)),
               padding: pw.EdgeInsets.all(layout.sectionPadding),
-              child: pw.Row(
+              child: pw.Column(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  pw.Container(
-                    margin: const pw.EdgeInsets.only(top: 20),
-                    width: 60,
-                    child: pw.BarcodeWidget(
-                      barcode: pw.Barcode.qrCode(),
-                      data: qrValue,
-                      width: 60,
-                      height: 60,
-                      drawText: false,
-                    ),
-                  ),
-                  pw.SizedBox(width: 8),
-                  pw.Expanded(
-                    child: pw.Column(
-                      crossAxisAlignment: pw.CrossAxisAlignment.end,
-                      children: [
-                        pw.Text(
-                          '/  ${piece.customerName}',
-                          textAlign: pw.TextAlign.right,
-                          textDirection: pw.TextDirection.rtl,
-                          softWrap: false,
-                          maxLines: 1,
-                          style: pw.TextStyle(font: arabicFont, fontSize: 12),
-                        ),
-                        pw.Text('النوع: $typeLabel',
-                            textAlign: pw.TextAlign.right,
-                            textDirection: pw.TextDirection.rtl,
-                            style:
-                                pw.TextStyle(font: arabicFont, fontSize: 11)),
-                        pw.Text('الطلب: ${piece.orderNumber}',
-                            textAlign: pw.TextAlign.right,
-                            textDirection: pw.TextDirection.rtl,
-                            style:
-                                pw.TextStyle(font: arabicFont, fontSize: 11)),
-                        pw.Text('تاريخ الطلب: ${piece.orderDateText}',
-                            textAlign: pw.TextAlign.right,
-                            textDirection: pw.TextDirection.rtl,
-                            style:
-                                pw.TextStyle(font: arabicFont, fontSize: 11)),
-                        pw.Text('الاستلام: ${piece.deliveryDateText}',
-                            textAlign: pw.TextAlign.right,
-                            textDirection: pw.TextDirection.rtl,
-                            style:
-                                pw.TextStyle(font: arabicFont, fontSize: 11)),
-                        pw.Text('التتبع: ${piece.trackingCode}',
-                            textAlign: pw.TextAlign.right,
-                            textDirection: pw.TextDirection.rtl,
-                            style:
-                                pw.TextStyle(font: arabicFont, fontSize: 11)),
-                      ],
-                    ),
-                  ),
+                  pw.Text('بيانات القماش',
+                      textAlign: pw.TextAlign.right,
+                      textDirection: pw.TextDirection.rtl,
+                      style: pw.TextStyle(
+                          font: arabicFont,
+                          fontSize: layout.sectionTitleSize,
+                          fontWeight: pw.FontWeight.bold)),
+                  pw.SizedBox(height: 2),
+                  ...fabricRows,
                 ],
               ),
             ),
           );
+        }
 
+        if (specialRows.isNotEmpty) {
+          rows.add(
+            pw.Divider(
+              height: layout.dividerHeight,
+              color: const PdfColor.fromInt(0xFF000000),
+            ),
+          );
           rows.add(
             pw.Container(
-              decoration: pw.BoxDecoration(border: pw.Border.all(width: 0.8)),
-              padding:
-                  const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              child: pw.BarcodeWidget(
-                barcode: pw.Barcode.code128(),
-                data: barcodeValue,
-                width: 140,
-                height: 30,
-                drawText: false,
-              ),
-            ),
-          );
-
-          if (fabricRows.isNotEmpty) {
-            rows.add(
-              pw.Divider(
-                height: layout.dividerHeight,
-                color: const PdfColor.fromInt(0xFF000000),
-              ),
-            );
-            rows.add(
-              pw.Container(
-                decoration: pw.BoxDecoration(
-                    border: pw.Border.all(width: layout.innerBorderWidth)),
-                padding: pw.EdgeInsets.all(layout.sectionPadding),
-                child: pw.Column(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
-                  children: [
-                    pw.Text('بيانات القماش',
-                        textAlign: pw.TextAlign.right,
-                        textDirection: pw.TextDirection.rtl,
-                        style: pw.TextStyle(
-                            font: arabicFont,
-                            fontSize: layout.sectionTitleSize,
-                            fontWeight: pw.FontWeight.bold)),
-                    pw.SizedBox(height: 2),
-                    ...fabricRows,
-                  ],
-                ),
-              ),
-            );
-          }
-
-          if (specialRows.isNotEmpty) {
-            rows.add(
-              pw.Divider(
-                height: layout.dividerHeight,
-                color: const PdfColor.fromInt(0xFF000000),
-              ),
-            );
-            rows.add(
-              pw.Container(
-                decoration: pw.BoxDecoration(
-                    border: pw.Border.all(width: layout.innerBorderWidth)),
-                padding: pw.EdgeInsets.all(layout.sectionPadding),
-                child: pw.Column(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
-                  children: [
-                    pw.Text('الطلبات ',
-                        textAlign: pw.TextAlign.right,
-                        textDirection: pw.TextDirection.rtl,
-                        style: pw.TextStyle(
-                            font: arabicFont,
-                            fontSize: layout.sectionTitleSize,
-                            fontWeight: pw.FontWeight.bold)),
-                    pw.SizedBox(height: 2),
-                    ...specialRows,
-                  ],
-                ),
-              ),
-            );
-          }
-
-          if (measurementRows.isNotEmpty) {
-            rows.add(
-              pw.Divider(
-                height: layout.dividerHeight,
-                color: const PdfColor.fromInt(0xFF000000),
-              ),
-            );
-            rows.add(
-              pw.Container(
-                decoration: pw.BoxDecoration(
-                    border: pw.Border.all(width: layout.innerBorderWidth)),
-                padding: pw.EdgeInsets.fromLTRB(
-                  layout.sectionSpacing,
-                  0,
-                  layout.sectionPadding,
-                  layout.sectionPadding,
-                ),
-                child: pw.Column(
-                  children: measurementRows,
-                ),
-              ),
-            );
-          }
-
-          return pw.FittedBox(
-            fit: pw.BoxFit.scaleDown,
-            alignment: pw.Alignment.topCenter,
-            child: pw.SizedBox(
-              width: pageFormat.availableWidth,
+              decoration: pw.BoxDecoration(
+                  border: pw.Border.all(width: layout.innerBorderWidth)),
+              padding: pw.EdgeInsets.all(layout.sectionPadding),
               child: pw.Column(
-                mainAxisSize: pw.MainAxisSize.min,
-                crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-                children: rows,
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text('الطلبات ',
+                      textAlign: pw.TextAlign.right,
+                      textDirection: pw.TextDirection.rtl,
+                      style: pw.TextStyle(
+                          font: arabicFont,
+                          fontSize: layout.sectionTitleSize,
+                          fontWeight: pw.FontWeight.bold)),
+                  pw.SizedBox(height: 2),
+                  ...specialRows,
+                ],
               ),
             ),
           );
-        },
+        }
+
+        if (measurementRows.isNotEmpty) {
+          rows.add(
+            pw.Divider(
+              height: layout.dividerHeight,
+              color: const PdfColor.fromInt(0xFF000000),
+            ),
+          );
+          rows.add(
+            pw.Container(
+              decoration: pw.BoxDecoration(
+                  border: pw.Border.all(width: layout.innerBorderWidth)),
+              padding: pw.EdgeInsets.fromLTRB(
+                layout.sectionSpacing,
+                0,
+                layout.sectionPadding,
+                layout.sectionPadding,
+              ),
+              child: pw.Column(
+                children: measurementRows,
+              ),
+            ),
+          );
+        }
+
+        return pw.FittedBox(
+          fit: pw.BoxFit.scaleDown,
+          alignment: pw.Alignment.topCenter,
+          child: pw.SizedBox(
+            width: pageFormat.availableWidth,
+            child: pw.Column(
+              mainAxisSize: pw.MainAxisSize.min,
+              crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+              children: rows,
+            ),
+          ),
+        );
+      },
     );
   }
 }
 
 class _TailoringOrdersPrintingTab extends StatefulWidget {
   const _TailoringOrdersPrintingTab(
-      {super.key, required this.sharedOrders, required this.baseUrl, required this.auth, required this.finalInvoice});
-    final Future<List<_OrderSummary>> Function() sharedOrders;
+      {super.key,
+      required this.sharedOrders,
+      required this.baseUrl,
+      required this.auth,
+      required this.finalInvoice});
+  final Future<List<_OrderSummary>> Function() sharedOrders;
   final String baseUrl;
   final AuthState auth;
   final bool finalInvoice;
@@ -2836,7 +2882,10 @@ class _TailoringOrdersPrintingTabState
       return order.orderStatus.toLowerCase() == 'delivered';
     }).toList()
       ..sort((a, b) => b.orderDate.compareTo(a.orderDate));
-    if (mounted) setState(() { _future = Future.value(entries); });
+    if (mounted)
+      setState(() {
+        _future = Future.value(entries);
+      });
   }
 
   @override
@@ -2854,7 +2903,8 @@ class _TailoringOrdersPrintingTabState
           child: FutureBuilder<List<_OrderSummary>>(
               future: _future,
               builder: (context, snapshot) {
-                if (!snapshot.hasData && snapshot.connectionState == ConnectionState.waiting)
+                if (!snapshot.hasData &&
+                    snapshot.connectionState == ConnectionState.waiting)
                   return const Center(child: CircularProgressIndicator());
                 if (snapshot.hasError)
                   return Center(child: Text('تعذر تحميل الطلبات المحفوظة.'));
@@ -2996,7 +3046,10 @@ class _FabricRollLabelsTabState extends State<_FabricRollLabelsTab> {
   Future<void> _refreshLabels() async {
     final query = _searchController.text.trim();
     final rows = await _loadLabels(catalogNumber: query, fabricCode: query);
-    if (mounted) setState(() { _labels = Future.value(rows); });
+    if (mounted)
+      setState(() {
+        _labels = Future.value(rows);
+      });
   }
 
   @override
@@ -3032,12 +3085,15 @@ class _FabricRollLabelsTabState extends State<_FabricRollLabelsTab> {
     }
     final uri = Uri.parse(
         '${widget.baseUrl}/inventory/fabric-roll-labels${query.isEmpty ? '' : '?${query.join('&')}'}');
-    final response = await http.get(uri, headers: _headers).timeout(const Duration(seconds: 20));
+    final response = await http
+        .get(uri, headers: _headers)
+        .timeout(const Duration(seconds: 20));
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception('تعذر تحميل ملصقات الرولات.');
     }
     final decoded = jsonDecode(response.body);
-    if (decoded is! List) throw const FormatException('استجابة الملصقات غير صالحة');
+    if (decoded is! List)
+      throw const FormatException('استجابة الملصقات غير صالحة');
     return decoded
         .cast<Map<String, dynamic>>()
         .map(_FabricRollLabel.fromJson)
@@ -3174,20 +3230,21 @@ class _FabricRollLabelsTabState extends State<_FabricRollLabelsTab> {
                   FocusScope.of(dialogContext).previousFocus(),
             },
             child: AlertDialog(
-            backgroundColor:
-                isLight ? const Color(0xFFFFFFFF) : UiPalette.surfaceCard,
-            title: const Text('إعادة الطباعة'),
-            content: const Text('سبق طباعة هذا الملصق. هل تريد إعادة الطباعة؟'),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(false),
-                  child: const Text('إلغاء')),
-              FilledButton(
-                  autofocus: true,
-                  onPressed: () => Navigator.of(dialogContext).pop(true),
-                  child: const Text('إعادة الطباعة')),
-            ],
-          ),
+              backgroundColor:
+                  isLight ? const Color(0xFFFFFFFF) : UiPalette.surfaceCard,
+              title: const Text('إعادة الطباعة'),
+              content:
+                  const Text('سبق طباعة هذا الملصق. هل تريد إعادة الطباعة؟'),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
+                    child: const Text('إلغاء')),
+                FilledButton(
+                    autofocus: true,
+                    onPressed: () => Navigator.of(dialogContext).pop(true),
+                    child: const Text('إعادة الطباعة')),
+              ],
+            ),
           );
         },
       );

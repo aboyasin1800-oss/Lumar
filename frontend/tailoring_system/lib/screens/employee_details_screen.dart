@@ -208,15 +208,18 @@ Future<bool> _showEmployeeFinanceActionDialog(
               } on Exception catch (error, stackTrace) {
                 debugPrint('FINANCE_ACTION = ${actionType.toUpperCase()}');
                 debugPrint('EMPLOYEE_ID = $employeeId');
-                debugPrint('API_BASE_URL = ${const String.fromEnvironment('LUMAR_API_URL', defaultValue: 'http://127.0.0.1:5093')}');
-                debugPrint('REQUEST_PATH = /employees/$employeeId/daily-expenses');
+                debugPrint(
+                    'API_BASE_URL = ${const String.fromEnvironment('LUMAR_API_URL', defaultValue: 'http://127.0.0.1:5093')}');
+                debugPrint(
+                    'REQUEST_PATH = /employees/$employeeId/daily-expenses');
                 debugPrint('SAFE_REQUEST_BODY = ${jsonEncode({
-                  'employeeId': employeeId,
-                  'amount': amountController.text.trim(),
-                  'referencePresent': referenceController.text.trim().isNotEmpty,
-                  'notesPresent': notesController.text.trim().isNotEmpty,
-                  'cashAccountId': 1,
-                })}');
+                      'employeeId': employeeId,
+                      'amount': amountController.text.trim(),
+                      'referencePresent':
+                          referenceController.text.trim().isNotEmpty,
+                      'notesPresent': notesController.text.trim().isNotEmpty,
+                      'cashAccountId': 1,
+                    })}');
                 debugPrint('EXCEPTION_RUNTIME_TYPE = ${error.runtimeType}');
                 debugPrint('EXCEPTION_MESSAGE = ${error.toString()}');
                 debugPrint('STACK_TRACE = $stackTrace');
@@ -332,7 +335,8 @@ List<EmployeeProductionSummaryEntry> summarizeEmployeeProduction(
   List<PieceWageRecord> wages,
 ) {
   final assignedEntries = employee.pieceRates
-      .where((row) => row.pieceType.trim().isNotEmpty && row.stage.trim().isNotEmpty)
+      .where((row) =>
+          row.pieceType.trim().isNotEmpty && row.stage.trim().isNotEmpty)
       .map(
         (row) => (
           key: _employeeAssignmentKey(row.pieceType, row.stage),
@@ -357,7 +361,8 @@ List<EmployeeProductionSummaryEntry> summarizeEmployeeProduction(
       continue;
     }
 
-    final ids = countedPieceIdsByAssignment.putIfAbsent(assignmentKey, () => <int>{});
+    final ids =
+        countedPieceIdsByAssignment.putIfAbsent(assignmentKey, () => <int>{});
     ids.add(wage.pieceId);
   }
 
@@ -404,19 +409,21 @@ class _EmployeeFinancialSummary {
   double get currentBalance => drawTotal - settlementTotal;
   double get pieceWageTotal =>
       pieceWages.fold<double>(0, (sum, item) => sum + item.totalWage);
-  double get officialDeductionTotal =>
-      ledgerEntries
-          .where((entry) =>
-              entry.entryType.toLowerCase().contains('dailyexpense') ||
-              entry.sourceType.toLowerCase().contains('dailyexpense') ||
-              entry.entryType.toLowerCase().contains('pieceworkerdailyexpense') ||
-              entry.entryType.toLowerCase().contains('salariedemployeedailyexpense'))
-          .fold<double>(0, (sum, entry) => sum + entry.amount);
+  double get officialDeductionTotal => ledgerEntries
+      .where((entry) =>
+          entry.entryType.toLowerCase().contains('dailyexpense') ||
+          entry.sourceType.toLowerCase().contains('dailyexpense') ||
+          entry.entryType.toLowerCase().contains('pieceworkerdailyexpense') ||
+          entry.entryType
+              .toLowerCase()
+              .contains('salariedemployeedailyexpense'))
+      .fold<double>(0, (sum, entry) => sum + entry.amount);
   double get dailyExpenseTotal => officialDeductionTotal;
   double get currentDueBalance =>
       ledgerEntries.fold<double>(0, (sum, entry) => sum + entry.balanceEffect);
   double get payrollNetAmount => officialSummary?.netAmount ?? 0;
-  double get remainingWages => officialSummary?.remainingWages ?? currentDueBalance;
+  double get remainingWages =>
+      officialSummary?.remainingWages ?? currentDueBalance;
   double get officialNetAmount => payrollNetAmount;
 }
 
@@ -463,11 +470,14 @@ class _EmployeeDetailsScreenState extends State<EmployeeDetailsScreen>
     final wages = (await payroll.getPieceWages())
         .where((item) => item.employeeId == widget.employeeId)
         .toList();
-    final ledgerEntries = await payroll.getEmployeeLedger(widget.employeeId).catchError((_) => const <EmployeeLedgerEntry>[]);
+    final ledgerEntries = await payroll
+        .getEmployeeLedger(widget.employeeId)
+        .catchError((_) => const <EmployeeLedgerEntry>[]);
 
     EmployeeSelfFinancialSummary? officialSummary;
     try {
-      officialSummary = await payroll.getEmployeeFinancialSummary(widget.employeeId);
+      officialSummary =
+          await payroll.getEmployeeFinancialSummary(widget.employeeId);
     } catch (_) {
       officialSummary = null;
     }
@@ -930,7 +940,8 @@ class _OverviewTab extends StatelessWidget {
           child: financial.ledgerEntries.isEmpty
               ? const _EmptyState(
                   title: 'لا توجد حركات مالية مسجلة.',
-                  body: 'سيظهر السجل الرسمي من EmployeeLedgerEntries فور توفر البيانات من الخادم.',
+                  body:
+                      'سيظهر السجل الرسمي من EmployeeLedgerEntries فور توفر البيانات من الخادم.',
                 )
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -942,7 +953,9 @@ class _OverviewTab extends StatelessWidget {
                           leading: Icon(
                             entry.entryType.toLowerCase().contains('payment')
                                 ? Icons.payments_rounded
-                                : entry.entryType.toLowerCase().contains('expense')
+                                : entry.entryType
+                                        .toLowerCase()
+                                        .contains('expense')
                                     ? Icons.receipt_long_rounded
                                     : Icons.account_balance_wallet_rounded,
                             color: UiPalette.primaryBlue,
@@ -1230,8 +1243,8 @@ class _MonthlyTabState extends State<_MonthlyTab> {
     final totalDraws =
         _filteredDraws.fold<double>(0, (sum, item) => sum + (item.amount ?? 0));
     final totalDailyExpense = widget.financial.dailyExpenseTotal;
-    final totalSettlements =
-        widget.financial.settlements.fold<double>(0, (sum, item) => sum + item.amount);
+    final totalSettlements = widget.financial.settlements
+        .fold<double>(0, (sum, item) => sum + item.amount);
 
     final netDue = widget.financial.officialSummary?.netAmount ?? 0;
 
@@ -1843,7 +1856,8 @@ class _ContractTabState extends State<_ContractTab> {
 
   Future<void> _generate() async {
     setState(() {
-      _contractFuture = widget.repository.generateEmployeeContract(widget.employee.id);
+      _contractFuture =
+          widget.repository.generateEmployeeContract(widget.employee.id);
     });
   }
 
@@ -1853,7 +1867,11 @@ class _ContractTabState extends State<_ContractTab> {
     final header = await DocumentPrintSupport.loadHeaderSettings(
       _employeeMonthlyApiBaseUrl,
     );
-    final headerWidget = await DocumentPrintSupport.buildHeader(header, arabicFont);
+    final headerWidget = await DocumentPrintSupport.buildHeader(
+      header,
+      arabicFont,
+      pageFormat: DocumentPrintSupport.a5Portrait,
+    );
     final documentText = (contract.text ?? '').trim();
 
     pdf.addPage(
@@ -1912,7 +1930,8 @@ class _ContractTabState extends State<_ContractTab> {
                 documentText.isEmpty ? 'لا يوجد نص عقد' : documentText,
                 textAlign: pw.TextAlign.right,
                 textDirection: pw.TextDirection.rtl,
-                style: pw.TextStyle(font: arabicFont, fontSize: 12, height: 1.6),
+                style:
+                    pw.TextStyle(font: arabicFont, fontSize: 12, height: 1.6),
               ),
             ],
           );

@@ -59,6 +59,7 @@ Widget screenForIndex(
   if (index == 9) return const EmployeesScreen(initialTab: 0);
   if (index == 10) return const EmployeesScreen(initialTab: 3);
   if (index == 12) return FinancialScreen(auth: auth);
+  if (index == 41) return const OperatingExpensesScreen();
   if (index == 13) return const PricingScreen();
   if (index == 14) return const LoyaltyDashboardScreen();
   if (index == 15) return const MessagesScreen();
@@ -495,6 +496,12 @@ final workspaceRegistry = <WorkspaceRouteDefinition>[
       title: 'نقاط الأصناف المستوردة',
       icon: Icons.inventory_2_outlined,
       statePolicy: WorkspaceStatePolicy.lazyRestorable),
+  _indexedWorkspaceDefinition(
+      index: 41,
+      routeId: '/expenses',
+      title: 'المصروفات',
+      icon: Icons.money_off_outlined,
+      statePolicy: WorkspaceStatePolicy.keepAlive),
 ];
 
 class DashboardScreen extends StatelessWidget {
@@ -545,6 +552,7 @@ class DashboardScreen extends StatelessWidget {
     34: Color(0xFF2DD4BF),
     35: Color(0xFF818CF8),
     36: Color(0xFF34D399),
+    41: Color(0xFFEF4444),
   };
 
   static const _modules = <int>[
@@ -582,6 +590,7 @@ class DashboardScreen extends StatelessWidget {
     20,
     21,
     22,
+    41,
   ];
   @override
   Widget build(BuildContext context) {

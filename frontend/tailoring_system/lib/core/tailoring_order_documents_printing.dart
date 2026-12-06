@@ -12,7 +12,7 @@ import '../repositories/order_repository.dart';
 import 'document_printing.dart';
 import 'ui_palette.dart';
 
-enum TailoringDocumentTarget { officePrinter, savePdf }
+enum TailoringDocumentTarget { officePrinter }
 
 class TailoringOrderPrintData {
   const TailoringOrderPrintData({
@@ -88,36 +88,6 @@ class TailoringOrderDocumentsPrinting {
       confirm(context, 'هل تريد إعادة طباعة هذا المستند؟',
           approveText: 'نعم، إعادة الطباعة');
 
-  static Future<TailoringDocumentTarget?> chooseTarget(BuildContext context,
-      {required bool finalInvoice}) {
-    return showModalBottomSheet<TailoringDocumentTarget>(
-      context: context,
-      backgroundColor: Theme.of(context).brightness == Brightness.light
-          ? const Color(0xFFFFFFFF)
-          : UiPalette.surfaceCard,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            FilledButton.icon(
-              autofocus: true,
-              onPressed: () => Navigator.of(sheetContext)
-                  .pop(TailoringDocumentTarget.officePrinter),
-              icon: const Icon(Icons.print_outlined),
-              label: const Text('طباعة على طابعة مكتبية'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.save_alt_outlined),
-              title: const Text('حفظ PDF'),
-              onTap: () => Navigator.of(sheetContext)
-                  .pop(TailoringDocumentTarget.savePdf),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   static Future<bool> printInitialReceipt(
       BuildContext context, int orderId) async {
     final stopwatch = Stopwatch()..start();
@@ -183,7 +153,11 @@ class TailoringOrderDocumentsPrinting {
   }) async {
     final pdf = pw.Document();
     final dateFormat = DateFormat('yyyy/MM/dd');
-    final headerWidget = await DocumentPrintSupport.buildHeader(header, font);
+    final headerWidget = await DocumentPrintSupport.buildHeader(
+      header,
+      font,
+      pageFormat: DocumentPrintSupport.tailoringDocumentPortrait,
+    );
     final terms = finalInvoice
         ? const [
             'المبالغ المثبتة في الفاتورة النهائية لا تُخفض أو تُعدل إلا في حال ثبت خطأ  .',
@@ -308,9 +282,7 @@ class TailoringOrderDocumentsPrinting {
 
     pdf.addPage(
       pw.MultiPage(
-        pageFormat: const PdfPageFormat(
-            148 * PdfPageFormat.mm, 210 * PdfPageFormat.mm,
-            marginAll: 8 * PdfPageFormat.mm),
+        pageFormat: DocumentPrintSupport.tailoringDocumentPortrait,
         textDirection: pw.TextDirection.rtl,
         theme: pw.ThemeData.withFont(base: font, bold: font),
         header: (_) => pw.Directionality(
@@ -410,30 +382,10 @@ class TailoringOrderDocumentsPrinting {
 
   static Future<bool> _execute(BuildContext context, Uint8List bytes,
       String title, String baseName) async {
-    final target =
-        await chooseTarget(context, finalInvoice: title.contains('الفاتورة'));
-    if (target == null) return false;
-    if (target == TailoringDocumentTarget.officePrinter) {
-      final stopwatch = Stopwatch()..start();
-      await Printing.layoutPdf(onLayout: (_) => bytes);
-      debugPrint(
-        '[PrintTiming] layout_ms=${stopwatch.elapsedMilliseconds}',
-      );
-      return true;
-    }
-    final defaultDirectory = Directory(r'D:\تجارب طباعة المقاسات والمستندات');
-    if (!await defaultDirectory.exists()) {
-      await defaultDirectory.create(recursive: true);
-    }
-    final fullPath =
-        '${defaultDirectory.path}${Platform.pathSeparator}$baseName.pdf';
-    await File(fullPath).writeAsBytes(bytes);
-    if (!context.mounted) return true;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-          content: Text(title.contains('الفاتورة')
-              ? 'تم حفظ الفاتورة النهائية بصيغة PDF بنجاح.'
-              : 'تم حفظ الإيصال بصيغة PDF بنجاح.')),
+    final stopwatch = Stopwatch()..start();
+    await Printing.layoutPdf(onLayout: (_) => bytes);
+    debugPrint(
+      '[PrintTiming] layout_ms=${stopwatch.elapsedMilliseconds}',
     );
     return true;
   }

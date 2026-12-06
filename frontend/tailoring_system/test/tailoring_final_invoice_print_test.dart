@@ -37,6 +37,18 @@ const _terms = [
 ];
 
 void main() {
+  test('tailoring receipt and invoice use the approved printable width', () {
+    const pageFormat = DocumentPrintSupport.tailoringDocumentPortrait;
+    final printableWidth = DocumentPrintSupport.printableWidthFor(pageFormat);
+    final headerWidth = DocumentPrintSupport.headerImageWidthFor(pageFormat);
+
+    expect(pageFormat.width, closeTo(148 * PdfPageFormat.mm, 0.1));
+    expect(pageFormat.height, closeTo(210 * PdfPageFormat.mm, 0.1));
+    expect(printableWidth,
+        closeTo(pageFormat.width - 2 * 8 * PdfPageFormat.mm, 0.1));
+    expect(headerWidth, closeTo(printableWidth * 0.92, 0.1));
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
   late PdfTtfFont metricsFont;
   late Map<String, List<String>> shaped;

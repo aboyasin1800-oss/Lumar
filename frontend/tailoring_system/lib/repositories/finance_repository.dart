@@ -140,6 +140,35 @@ class FinanceRepository {
     });
   }
 
+  Future<void> editEnterpriseExpense({
+    required int id,
+    required double amount,
+    required DateTime expenseDate,
+    required String details,
+    String? notes,
+  }) async {
+    await AuthenticatedApiClient(auth: _auth, client: _client)
+        .putObject('/finance/enterprise-expenses/$id', {
+      'enterpriseExpenseId': id,
+      'amount': amount,
+      'expenseDate': expenseDate.toIso8601String().substring(0, 10),
+      'details': details,
+      'notes': notes,
+    });
+  }
+
+  Future<void> reverseEnterpriseExpense({
+    required int id,
+    required String sourceOperationId,
+    required String reason,
+  }) async {
+    await AuthenticatedApiClient(auth: _auth, client: _client)
+        .postEmpty('/finance/enterprise-expenses/$id/reverse', {
+      'sourceOperationId': sourceOperationId,
+      'reason': reason,
+    });
+  }
+
   Future<List<FixedAsset>> getFixedAssets() =>
       _list('/finance/fixed-assets', FixedAsset.fromJson);
 
