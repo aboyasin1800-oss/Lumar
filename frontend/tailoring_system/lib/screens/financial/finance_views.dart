@@ -6,9 +6,13 @@ import 'package:intl/intl.dart';
 import '../../core/app_navigation.dart';
 import '../../core/finance_ui_text.dart';
 import '../../core/theme/app_breakpoints.dart';
+import 'package:uuid/uuid.dart';
+
 import '../../models/finance_models.dart';
 import '../../providers/finance_provider.dart';
 import '../../repositories/finance_repository.dart';
+import '../../repositories/payroll_repository.dart';
+import '../../services/auth_state.dart';
 import '../customers_screen.dart';
 
 final _money = NumberFormat('#,##0.00');
@@ -17,7 +21,8 @@ String _text(String? value) =>
     value == null || value.trim().isEmpty ? '-' : value;
 
 class FinancialScreen extends StatefulWidget {
-  const FinancialScreen({super.key});
+  const FinancialScreen({this.auth, super.key});
+  final AuthState? auth;
   @override
   State<FinancialScreen> createState() => _FinancialScreenState();
 }
@@ -29,7 +34,7 @@ class _FinancialScreenState extends State<FinancialScreen>
   @override
   void initState() {
     super.initState();
-    tabs = TabController(length: 7, vsync: this);
+    tabs = TabController(length: 8, vsync: this);
     provider = FinanceProvider()..loadOverview();
   }
 
@@ -46,78 +51,86 @@ class _FinancialScreenState extends State<FinancialScreen>
         builder: (context, _) =>
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           ColoredBox(
-            color: Theme.of(context).brightness == Brightness.light
-                ? const Color(0xFFFFFFFF)
-                : Theme.of(context).scaffoldBackgroundColor,
-            child: Row(children: [
-            Expanded(
-                child: Text('الإدارة المالية',
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      color: Theme.of(context).brightness == Brightness.light
-                          ? const Color(0xFF172033)
-                          : null,
-                      fontWeight: FontWeight.w700,
-                    ))),
-            IconButton(
-                tooltip: 'تحديث البيانات',
-                onPressed: provider.state == FinanceLoadState.loading
-                    ? null
-                    : provider.loadOverview,
-                icon: const Icon(Icons.refresh))
-          ])),
+              color: Theme.of(context).brightness == Brightness.light
+                  ? const Color(0xFFFFFFFF)
+                  : Theme.of(context).scaffoldBackgroundColor,
+              child: Row(children: [
+                Expanded(
+                    child: Text('الإدارة المالية',
+                        style:
+                            Theme.of(context).textTheme.headlineSmall?.copyWith(
+                                  color: Theme.of(context).brightness ==
+                                          Brightness.light
+                                      ? const Color(0xFF172033)
+                                      : null,
+                                  fontWeight: FontWeight.w700,
+                                ))),
+                IconButton(
+                    tooltip: 'تحديث البيانات',
+                    onPressed: provider.state == FinanceLoadState.loading
+                        ? null
+                        : provider.loadOverview,
+                    icon: const Icon(Icons.refresh))
+              ])),
           const SizedBox(height: 12),
           ColoredBox(
             color: Theme.of(context).brightness == Brightness.light
                 ? const Color(0xFFFFFFFF)
                 : Theme.of(context).scaffoldBackgroundColor,
             child: TabBar(
-              controller: tabs,
-              isScrollable: true,
-              tabAlignment: TabAlignment.start,
-              dividerColor: Theme.of(context).brightness == Brightness.light
-                  ? const Color(0xFFCBD5E1)
-                  : null,
-              indicatorColor: Theme.of(context).brightness == Brightness.light
-                  ? const Color(0xFF168F86)
-                  : null,
-              labelColor: Theme.of(context).brightness == Brightness.light
-                  ? const Color(0xFF168F86)
-                  : null,
-              unselectedLabelColor: Theme.of(context).brightness == Brightness.light
-                  ? const Color(0xFF5B687A)
-                  : null,
-              tabs: const [
-                Tab(icon: Icon(Icons.query_stats_outlined), text: 'الإحصاء'),
-                Tab(
-                    icon: Icon(Icons.assessment_outlined),
-                    text: 'القوائم والتقارير'),
-                Tab(icon: Icon(Icons.swap_horiz_outlined), text: 'المعاملات'),
-                Tab(
-                    icon: Icon(Icons.person_search_outlined),
-                    text: 'أستاذ العميل'),
-                Tab(
-                    icon: Icon(Icons.account_balance_wallet_outlined),
-                    text: 'النقدية'),
-                Tab(icon: Icon(Icons.menu_book_outlined), text: 'القيود'),
-                Tab(icon: Icon(Icons.account_tree_outlined), text: 'الأستاذ'),
-              ]),
+                controller: tabs,
+                isScrollable: true,
+                tabAlignment: TabAlignment.start,
+                dividerColor: Theme.of(context).brightness == Brightness.light
+                    ? const Color(0xFFCBD5E1)
+                    : null,
+                indicatorColor: Theme.of(context).brightness == Brightness.light
+                    ? const Color(0xFF168F86)
+                    : null,
+                labelColor: Theme.of(context).brightness == Brightness.light
+                    ? const Color(0xFF168F86)
+                    : null,
+                unselectedLabelColor:
+                    Theme.of(context).brightness == Brightness.light
+                        ? const Color(0xFF5B687A)
+                        : null,
+                tabs: const [
+                  Tab(icon: Icon(Icons.query_stats_outlined), text: 'الإحصاء'),
+                  Tab(
+                      icon: Icon(Icons.assessment_outlined),
+                      text: 'القوائم والتقارير'),
+                  Tab(icon: Icon(Icons.swap_horiz_outlined), text: 'المعاملات'),
+                  Tab(
+                      icon: Icon(Icons.person_search_outlined),
+                      text: 'أستاذ العميل'),
+                  Tab(
+                      icon: Icon(Icons.account_balance_wallet_outlined),
+                      text: 'النقدية'),
+                  Tab(icon: Icon(Icons.menu_book_outlined), text: 'القيود'),
+                  Tab(icon: Icon(Icons.account_tree_outlined), text: 'الأستاذ'),
+                  Tab(
+                      icon: Icon(Icons.precision_manufacturing_outlined),
+                      text: 'الأصول'),
+                ]),
           ),
           const SizedBox(height: 8),
           Expanded(
-              child: ColoredBox(
-                color: Theme.of(context).brightness == Brightness.light
-                    ? const Color(0xFFF4F7FA)
-                    : Theme.of(context).scaffoldBackgroundColor,
-                child: TabBarView(controller: tabs, children: [
-            _FinanceStatisticsTab(provider: provider),
-            const _FinancialReportsTab(),
-            const FinancialTransactionsScreen(embedded: true),
-            const CustomerLedgerScreen(embedded: true),
-            const CashAccountsScreen(embedded: true),
-            const JournalEntriesScreen(embedded: true),
-            const LedgerAccountsScreen(embedded: true),
-          ]),
-              ),
+            child: ColoredBox(
+              color: Theme.of(context).brightness == Brightness.light
+                  ? const Color(0xFFF4F7FA)
+                  : Theme.of(context).scaffoldBackgroundColor,
+              child: TabBarView(controller: tabs, children: [
+                _FinanceStatisticsTab(provider: provider),
+                const _FinancialReportsTab(),
+                const FinancialTransactionsScreen(embedded: true),
+                const CustomerLedgerScreen(embedded: true),
+                CashAccountsScreen(
+                    embedded: true, auth: widget.auth ?? AuthState.instance),
+                const JournalEntriesScreen(embedded: true),
+                const LedgerAccountsScreen(embedded: true),
+                const _FixedAssetsTab(),
+              ]),
+            ),
           ),
         ]),
       );
@@ -155,7 +168,9 @@ class _FinanceStatisticsTab extends StatelessWidget {
       ),
       (
         'متبقي الطلبات المفتوحة',
-        _money.format(provider.financialStatements?.balanceSheet.openOrdersRemaining ?? 0),
+        _money.format(
+            provider.financialStatements?.balanceSheet.openOrdersRemaining ??
+                0),
         Icons.assignment_outlined
       ),
       (
@@ -369,7 +384,8 @@ class _FinancialStatementsTabsState extends State<_FinancialStatementsTabs> {
                   const SizedBox(height: 8),
                   Expanded(
                       child: TabBarView(children: [
-                    FinancialProfitLossStatement(profitLoss: statements.profitLoss),
+                    FinancialProfitLossStatement(
+                        profitLoss: statements.profitLoss),
                     _FinancialValueList(title: 'الميزانية العمومية', values: [
                       ('الأصول', statements.balanceSheet.assets),
                       ('الالتزامات', statements.balanceSheet.liabilities),
@@ -432,7 +448,8 @@ class FinancialProfitLossStatement extends StatelessWidget {
 }
 
 class _FinancialValueList extends StatelessWidget {
-  const _FinancialValueList({required this.title, required this.values, this.warning});
+  const _FinancialValueList(
+      {required this.title, required this.values, this.warning});
   final String title;
   final List<(String, double)> values;
   final String? warning;
@@ -445,8 +462,10 @@ class _FinancialValueList extends StatelessWidget {
           if (warning case final message?)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Icon(Icons.info_outline, color: Theme.of(context).colorScheme.error),
+              child:
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Icon(Icons.info_outline,
+                    color: Theme.of(context).colorScheme.error),
                 const SizedBox(width: 8),
                 Expanded(child: Text(message)),
               ]),
@@ -567,26 +586,30 @@ class _FinancialTransactionsScreenState
                         onChanged: (_) => setState(() {}),
                         decoration: InputDecoration(
                             filled: true,
-                            fillColor: Theme.of(context).brightness == Brightness.light
-                                ? const Color(0xFFFFFFFF)
-                                : null,
+                            fillColor:
+                                Theme.of(context).brightness == Brightness.light
+                                    ? const Color(0xFFFFFFFF)
+                                    : null,
                             prefixIcon: const Icon(Icons.search),
                             labelText: 'بحث بالمرجع أو الوصف',
                             labelStyle: TextStyle(
-                              color: Theme.of(context).brightness == Brightness.light
+                              color: Theme.of(context).brightness ==
+                                      Brightness.light
                                   ? const Color(0xFF475569)
                                   : null,
                             ),
                             enabledBorder: OutlineInputBorder(
                               borderSide: BorderSide(
-                                color: Theme.of(context).brightness == Brightness.light
+                                color: Theme.of(context).brightness ==
+                                        Brightness.light
                                     ? const Color(0xFFCBD5E1)
                                     : const Color(0xFF2B6865),
                               ),
                             ),
                             focusedBorder: OutlineInputBorder(
                               borderSide: BorderSide(
-                                color: Theme.of(context).brightness == Brightness.light
+                                color: Theme.of(context).brightness ==
+                                        Brightness.light
                                     ? const Color(0xFF168F86)
                                     : const Color(0xFF02E1B4),
                                 width: 1.5,
@@ -599,25 +622,29 @@ class _FinancialTransactionsScreenState
                         initialValue: type,
                         decoration: InputDecoration(
                             filled: true,
-                            fillColor: Theme.of(context).brightness == Brightness.light
-                                ? const Color(0xFFFFFFFF)
-                                : null,
+                            fillColor:
+                                Theme.of(context).brightness == Brightness.light
+                                    ? const Color(0xFFFFFFFF)
+                                    : null,
                             labelText: 'نوع الحركة',
                             labelStyle: TextStyle(
-                              color: Theme.of(context).brightness == Brightness.light
+                              color: Theme.of(context).brightness ==
+                                      Brightness.light
                                   ? const Color(0xFF475569)
                                   : null,
                             ),
                             enabledBorder: OutlineInputBorder(
                               borderSide: BorderSide(
-                                color: Theme.of(context).brightness == Brightness.light
+                                color: Theme.of(context).brightness ==
+                                        Brightness.light
                                     ? const Color(0xFFCBD5E1)
                                     : const Color(0xFF2B6865),
                               ),
                             ),
                             focusedBorder: OutlineInputBorder(
                               borderSide: BorderSide(
-                                color: Theme.of(context).brightness == Brightness.light
+                                color: Theme.of(context).brightness ==
+                                        Brightness.light
                                     ? const Color(0xFF168F86)
                                     : const Color(0xFF02E1B4),
                                 width: 1.5,
@@ -1024,8 +1051,9 @@ class _LedgerAccountDetailsScreenState
 }
 
 class CashAccountsScreen extends StatefulWidget {
-  const CashAccountsScreen({this.embedded = false, super.key});
+  const CashAccountsScreen({this.embedded = false, this.auth, super.key});
   final bool embedded;
+  final AuthState? auth;
   @override
   State<CashAccountsScreen> createState() => _CashAccountsScreenState();
 }
@@ -1033,10 +1061,14 @@ class CashAccountsScreen extends StatefulWidget {
 class _CashAccountsScreenState extends State<CashAccountsScreen> {
   late Future<(List<CashAccount>, List<CashMovement>, CashReconciliation)>
       future;
-  final repository = FinanceRepository();
+  late final FinanceRepository repository;
+  bool get _canFundCapital =>
+      ((_auth.user?.role ?? '').trim() == 'System Administrator');
+  AuthState get _auth => widget.auth ?? AuthState.instance;
   @override
   void initState() {
     super.initState();
+    repository = FinanceRepository(auth: _auth);
     future = load();
   }
 
@@ -1055,6 +1087,199 @@ class _CashAccountsScreenState extends State<CashAccountsScreen> {
   }
 
   void reload() => setState(() => future = load());
+
+  Future<void> _showCapitalFundingDialog(List<CashAccount> accounts) async {
+    final eligible = accounts
+        .where((account) =>
+            account.isActive &&
+            account.isReceiptEnabled &&
+            (account.currencyCode ?? '').trim().toUpperCase() == 'YER')
+        .toList();
+    if (eligible.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('لا يوجد صندوق مؤهل لاستلام تمويل رأس المال.')),
+      );
+      return;
+    }
+
+    int? selectedCashAccountId = eligible.first.id;
+    var fundingDate = DateTime.now();
+    var submitting = false;
+    final amountController = TextEditingController();
+    final referenceController = TextEditingController(
+      text: 'CAP-${DateTime.now().millisecondsSinceEpoch}',
+    );
+    final notesController = TextEditingController();
+
+    final result = await showDialog<CashCapitalFundingResult>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('تمويل الصندوق'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<int>(
+                    initialValue: selectedCashAccountId,
+                    decoration:
+                        const InputDecoration(labelText: 'الصندوق المستلم'),
+                    items: eligible
+                        .map((account) => DropdownMenuItem<int>(
+                              value: account.id,
+                              child: Text(account.accountName),
+                            ))
+                        .toList(),
+                    onChanged: submitting
+                        ? null
+                        : (value) => setDialogState(
+                              () => selectedCashAccountId = value,
+                            ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: amountController,
+                    enabled: !submitting,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'مبلغ التمويل',
+                      suffixText: 'YER',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('تاريخ التمويل'),
+                    subtitle: Text(_date.format(fundingDate)),
+                    trailing: const Icon(Icons.calendar_today_outlined),
+                    onTap: submitting
+                        ? null
+                        : () async {
+                            final picked = await showDatePicker(
+                              context: context,
+                              initialDate: fundingDate,
+                              firstDate: DateTime(2000),
+                              lastDate: DateTime(2100),
+                            );
+                            if (picked != null) {
+                              setDialogState(() => fundingDate = picked);
+                            }
+                          },
+                  ),
+                  TextField(
+                    controller: referenceController,
+                    enabled: !submitting,
+                    decoration:
+                        const InputDecoration(labelText: 'مرجع العملية'),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: notesController,
+                    enabled: !submitting,
+                    minLines: 2,
+                    maxLines: 3,
+                    decoration:
+                        const InputDecoration(labelText: 'ملاحظات اختيارية'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed:
+                  submitting ? null : () => Navigator.of(dialogContext).pop(),
+              child: const Text('إلغاء'),
+            ),
+            ElevatedButton.icon(
+              onPressed: submitting
+                  ? null
+                  : () async {
+                      final amount = double.tryParse(
+                            amountController.text.trim().replaceAll(',', ''),
+                          ) ??
+                          0;
+                      final reference = referenceController.text.trim();
+                      if (selectedCashAccountId == null) {
+                        ScaffoldMessenger.of(dialogContext).showSnackBar(
+                          const SnackBar(
+                              content: Text('اختر الصندوق المستلم.')),
+                        );
+                        return;
+                      }
+                      if (amount <= 0) {
+                        ScaffoldMessenger.of(dialogContext).showSnackBar(
+                          const SnackBar(
+                              content: Text('يجب أن يكون المبلغ أكبر من صفر.')),
+                        );
+                        return;
+                      }
+                      if (reference.isEmpty) {
+                        ScaffoldMessenger.of(dialogContext).showSnackBar(
+                          const SnackBar(content: Text('مرجع العملية مطلوب.')),
+                        );
+                        return;
+                      }
+
+                      setDialogState(() => submitting = true);
+                      try {
+                        final response = await repository.fundCashCapital(
+                          cashAccountId: selectedCashAccountId!,
+                          amount: amount,
+                          fundingDate: fundingDate,
+                          referenceNumber: reference,
+                          notes: notesController.text.trim().isEmpty
+                              ? null
+                              : notesController.text.trim(),
+                          sourceOperationId: const Uuid().v4(),
+                        );
+                        if (dialogContext.mounted) {
+                          Navigator.of(dialogContext).pop(response);
+                        }
+                      } catch (error) {
+                        if (dialogContext.mounted) {
+                          setDialogState(() => submitting = false);
+                          ScaffoldMessenger.of(dialogContext).showSnackBar(
+                            SnackBar(
+                                content: Text('تعذر تمويل الصندوق: $error')),
+                          );
+                        }
+                      }
+                    },
+              icon: submitting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.add_card_outlined),
+              label: const Text('تمويل الصندوق'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    amountController.dispose();
+    referenceController.dispose();
+    notesController.dispose();
+
+    if (result != null && mounted) {
+      reload();
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(
+          'تم تمويل الصندوق بمبلغ ${_money.format(result.amount)} YER. الرصيد التشغيلي الجديد: ${_money.format(result.operationalCashBalanceAfter)} YER.',
+        ),
+      ));
+    }
+  }
+
   @override
   Widget build(BuildContext context) => _Page(
       title: 'النقدية',
@@ -1083,7 +1308,11 @@ class _CashAccountsScreenState extends State<CashAccountsScreen> {
                       Expanded(
                           child: TabBarView(children: [
                         _CashSummary(
-                            accounts: accounts, reconciliation: reconciliation),
+                            accounts: accounts,
+                            reconciliation: reconciliation,
+                            canFundCapital: _canFundCapital,
+                            onFundCapital: () =>
+                                _showCapitalFundingDialog(accounts)),
                         _CashAccountsList(accounts: accounts),
                         _CashMovementsList(items: movements),
                       ])),
@@ -1091,10 +1320,80 @@ class _CashAccountsScreenState extends State<CashAccountsScreen> {
           }));
 }
 
+class _FixedAssetsTab extends StatefulWidget {
+  const _FixedAssetsTab({super.key});
+
+  @override
+  State<_FixedAssetsTab> createState() => _FixedAssetsTabState();
+}
+
+class _FixedAssetsTabState extends State<_FixedAssetsTab> {
+  final repository = FinanceRepository();
+  late Future<List<FixedAsset>> future;
+
+  @override
+  void initState() {
+    super.initState();
+    future = repository.getFixedAssets();
+  }
+
+  void reload() => setState(() => future = repository.getFixedAssets());
+
+  @override
+  Widget build(BuildContext context) => _Page(
+        title: 'الأصول الثابتة',
+        onRefresh: reload,
+        embedded: true,
+        child: FutureBuilder<List<FixedAsset>>(
+          future: future,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (snapshot.hasError) return _ErrorPanel(onRetry: reload);
+            final assets = snapshot.data ?? const <FixedAsset>[];
+            if (assets.isEmpty) {
+              return const Center(child: Text('لا توجد أصول ثابتة مسجلة بعد.'));
+            }
+            return ListView(
+              padding: const EdgeInsets.only(bottom: 12),
+              children: assets
+                  .map((asset) => Card(
+                        child: ListTile(
+                          title: Text(asset.assetName),
+                          subtitle: Text(
+                            'التصنيف: ${asset.category}\nالمورد: ${asset.supplierName}\nفاتورة: ${asset.invoiceNumber}\nالحالة: ${asset.status == 'Active' ? 'نشط' : 'معكوس'}',
+                          ),
+                          isThreeLine: true,
+                          trailing: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(_money.format(asset.originalValue)),
+                              Text(_date
+                                  .format(asset.acquisitionDate.toLocal())),
+                            ],
+                          ),
+                        ),
+                      ))
+                  .toList(growable: false),
+            );
+          },
+        ),
+      );
+}
+
 class _CashSummary extends StatelessWidget {
-  const _CashSummary({required this.accounts, required this.reconciliation});
+  const _CashSummary({
+    required this.accounts,
+    required this.reconciliation,
+    required this.canFundCapital,
+    required this.onFundCapital,
+  });
   final List<CashAccount> accounts;
   final CashReconciliation reconciliation;
+  final bool canFundCapital;
+  final VoidCallback onFundCapital;
   @override
   Widget build(BuildContext context) {
     final historicalSnapshot = accounts.fold<double>(
@@ -1103,6 +1402,15 @@ class _CashSummary extends StatelessWidget {
       _SectionHeading(
           title: 'الصندوق',
           description: 'رصيد مشتق من حركات النقد الرسمية منذ بداية التشغيل.'),
+      if (canFundCapital)
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: ElevatedButton.icon(
+            onPressed: onFundCapital,
+            icon: const Icon(Icons.add_card_outlined),
+            label: const Text('تمويل الصندوق'),
+          ),
+        ),
       _CashValueRow(
           label: 'إجمالي الرصيد المشتق',
           value: _money.format(reconciliation.cashMovementsBalance)),
@@ -1940,23 +2248,465 @@ class _SupplierPaymentsScreenState extends State<SupplierPaymentsScreen> {
   }
 }
 
-class OperatingExpensesScreen extends StatelessWidget {
+class OperatingExpensesScreen extends StatefulWidget {
   const OperatingExpensesScreen({super.key});
-  Future<List<FinancialTransaction>> load() async =>
-      (await FinanceRepository().getTransactions())
-          .where((item) => item.transactionType == 'OperatingExpense')
-          .toList();
+
   @override
-  Widget build(BuildContext context) => _SimpleListPage<FinancialTransaction>(
-      title: 'المصروفات التشغيلية',
-      load: load,
-      columns: const ['المرجع', 'المبلغ', 'الوصف', 'التاريخ'],
-      row: (item) => [
-            item.referenceNumber,
-            _money.format(item.amount),
-            _text(item.description),
-            _date.format(item.createdAt)
-          ]);
+  State<OperatingExpensesScreen> createState() =>
+      _OperatingExpensesScreenState();
+}
+
+class _OperatingExpensesScreenState extends State<OperatingExpensesScreen>
+    with SingleTickerProviderStateMixin {
+  late final TabController tabs;
+
+  @override
+  void initState() {
+    super.initState();
+    tabs = TabController(length: 2, vsync: this);
+  }
+
+  @override
+  void dispose() {
+    tabs.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _Page(
+        title: 'المصروفات',
+        onRefresh: () {},
+        embedded: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TabBar(controller: tabs, tabs: const [
+              Tab(
+                  icon: Icon(Icons.storefront_outlined),
+                  text: 'مصروفات المنشأة'),
+              Tab(icon: Icon(Icons.badge_outlined), text: 'مصروفات الموظفين'),
+            ]),
+            const SizedBox(height: 8),
+            Expanded(
+              child: TabBarView(controller: tabs, children: const [
+                _EnterpriseExpensesTab(),
+                _EmployeeExpenseShortcutTab(),
+              ]),
+            ),
+          ],
+        ),
+      );
+}
+
+class _EnterpriseExpensesTab extends StatefulWidget {
+  const _EnterpriseExpensesTab({super.key});
+
+  @override
+  State<_EnterpriseExpensesTab> createState() => _EnterpriseExpensesTabState();
+}
+
+class _EnterpriseExpensesTabState extends State<_EnterpriseExpensesTab> {
+  late Future<
+      ({
+        List<EnterpriseExpenseSummary> items,
+        CashReconciliation reconciliation
+      })> future;
+  final repository = FinanceRepository();
+  DateTime selectedMonth = DateTime.now();
+
+  Future<
+      ({
+        List<EnterpriseExpenseSummary> items,
+        CashReconciliation reconciliation
+      })> load() async {
+    final result = await Future.wait([
+      repository.getEnterpriseExpenses(
+          year: selectedMonth.year, month: selectedMonth.month),
+      repository.getCashReconciliation(),
+    ]);
+    return (
+      items: result[0] as List<EnterpriseExpenseSummary>,
+      reconciliation: result[1] as CashReconciliation,
+    );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    future = load();
+  }
+
+  void reload() => setState(() => future = load());
+
+  Future<void> _pickMonth() async {
+    final value = await showDatePicker(
+      context: context,
+      initialDate: selectedMonth,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2100),
+    );
+    if (value != null) {
+      setState(() {
+        selectedMonth = DateTime(value.year, value.month);
+        future = load();
+      });
+    }
+  }
+
+  Future<void> _showAddDialog() async {
+    final lines = <_EnterpriseExpenseDraftLine>[_EnterpriseExpenseDraftLine()];
+    var submitting = false;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          double total() => lines.fold(0, (sum, line) {
+                final amount = double.tryParse(line.amount.text.trim()) ?? 0;
+                return sum + amount;
+              });
+
+          return AlertDialog(
+            title: const Text('إضافة مصروف'),
+            content: SizedBox(
+              width: 620,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (var i = 0; i < lines.length; i++)
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(children: [
+                            Row(children: [
+                              Expanded(child: Text('السطر ${i + 1}')),
+                              IconButton(
+                                tooltip: 'حذف السطر',
+                                onPressed: submitting || lines.length == 1
+                                    ? null
+                                    : () =>
+                                        setDialogState(() => lines.removeAt(i)),
+                                icon: const Icon(Icons.delete_outline),
+                              ),
+                            ]),
+                            TextField(
+                                controller: lines[i].details,
+                                enabled: !submitting,
+                                decoration: const InputDecoration(
+                                    labelText: 'تفاصيل المصروف')),
+                            const SizedBox(height: 8),
+                            TextField(
+                                controller: lines[i].amount,
+                                enabled: !submitting,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                        decimal: true),
+                                decoration: const InputDecoration(
+                                    labelText: 'المبلغ', suffixText: 'YER')),
+                            const SizedBox(height: 8),
+                            TextField(
+                                controller: lines[i].notes,
+                                enabled: !submitting,
+                                decoration: const InputDecoration(
+                                    labelText: 'ملاحظة اختيارية')),
+                            const SizedBox(height: 8),
+                            TextButton.icon(
+                              onPressed: submitting
+                                  ? null
+                                  : () async {
+                                      final picked = await showDatePicker(
+                                          context: context,
+                                          initialDate: lines[i].expenseDate,
+                                          firstDate: DateTime(2020),
+                                          lastDate: DateTime(2100));
+                                      if (picked != null)
+                                        setDialogState(() =>
+                                            lines[i].expenseDate = picked);
+                                    },
+                              icon: const Icon(Icons.calendar_today_outlined),
+                              label: Text(_date.format(lines[i].expenseDate)),
+                            ),
+                          ]),
+                        ),
+                      ),
+                    TextButton.icon(
+                        onPressed: submitting
+                            ? null
+                            : () => setDialogState(
+                                () => lines.add(_EnterpriseExpenseDraftLine())),
+                        icon: const Icon(Icons.add),
+                        label: const Text('إضافة سطر')),
+                    const Divider(),
+                    Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Text(
+                            'إجمالي المجموعة: ${_money.format(total())} YER')),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                  onPressed: submitting
+                      ? null
+                      : () => Navigator.of(dialogContext).pop(false),
+                  child: const Text('إلغاء')),
+              FilledButton.icon(
+                onPressed: submitting
+                    ? null
+                    : () async {
+                        final parsed = <EnterpriseExpenseLine>[];
+                        for (final line in lines) {
+                          final amount =
+                              double.tryParse(line.amount.text.trim()) ?? 0;
+                          final details = line.details.text.trim();
+                          if (amount <= 0) {
+                            ScaffoldMessenger.of(dialogContext).showSnackBar(
+                                const SnackBar(
+                                    content: Text(
+                                        'يجب أن يكون المبلغ أكبر من صفر.')));
+                            return;
+                          }
+                          if (details.isEmpty) {
+                            ScaffoldMessenger.of(dialogContext).showSnackBar(
+                                const SnackBar(
+                                    content: Text('تفاصيل المصروف مطلوبة.')));
+                            return;
+                          }
+                          parsed.add(EnterpriseExpenseLine(
+                              amount: amount,
+                              expenseDate: line.expenseDate,
+                              details: details,
+                              notes: line.notes.text.trim().isEmpty
+                                  ? null
+                                  : line.notes.text.trim()));
+                        }
+                        setDialogState(() => submitting = true);
+                        try {
+                          await repository.createEnterpriseExpenses(
+                              cashAccountId: 1, lines: parsed);
+                          if (dialogContext.mounted)
+                            Navigator.of(dialogContext).pop(true);
+                        } catch (error) {
+                          if (dialogContext.mounted) {
+                            setDialogState(() => submitting = false);
+                            ScaffoldMessenger.of(dialogContext).showSnackBar(
+                                SnackBar(content: Text(error.toString())));
+                          }
+                        }
+                      },
+                icon: submitting
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.save_outlined),
+                label: const Text('حفظ'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    for (final line in lines) {
+      line.dispose();
+    }
+    if (saved == true && mounted) reload();
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<
+          ({
+            List<EnterpriseExpenseSummary> items,
+            CashReconciliation reconciliation
+          })>(
+        future: future,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done)
+            return const Center(child: CircularProgressIndicator());
+          if (snapshot.hasError) return _ErrorPanel(onRetry: reload);
+          final data = snapshot.data!;
+          final total =
+              data.items.fold<double>(0, (sum, item) => sum + item.amount);
+          return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'شهر ${selectedMonth.year}-${selectedMonth.month.toString().padLeft(2, '0')}',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: _pickMonth,
+                      icon: const Icon(Icons.calendar_month_outlined),
+                      label: const Text('السنة والشهر'),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.icon(
+                      onPressed: _showAddDialog,
+                      icon: const Icon(Icons.add),
+                      label: const Text('إضافة مصروف'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                    'إجمالي الشهر: ${_money.format(total)} YER • العدد: ${data.items.length}'),
+                Text(
+                    'الرصيد التشغيلي للصندوق: ${_money.format(data.reconciliation.cashMovementsBalance)} YER'),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: data.items.isEmpty
+                      ? const Center(
+                          child: Text('لا توجد مصروفات في هذا الشهر.'))
+                      : ListView(
+                          children: data.items
+                              .map(
+                                (item) => Card(
+                                  child: ListTile(
+                                    title: Text(item.details),
+                                    subtitle: Text(
+                                      '${item.referenceNumber} • ${item.status == 'Posted' ? 'معتمد' : 'معكوس'}',
+                                    ),
+                                    trailing: Text(_money.format(item.amount)),
+                                  ),
+                                ),
+                              )
+                              .toList(growable: false),
+                        ),
+                ),
+              ]);
+        },
+      );
+}
+
+class _EmployeeExpenseShortcutTab extends StatefulWidget {
+  const _EmployeeExpenseShortcutTab({super.key});
+
+  @override
+  State<_EmployeeExpenseShortcutTab> createState() =>
+      _EmployeeExpenseShortcutTabState();
+}
+
+class _EmployeeExpenseShortcutTabState
+    extends State<_EmployeeExpenseShortcutTab> {
+  final employeeId = TextEditingController();
+  final amount = TextEditingController();
+  final notes = TextEditingController();
+  final cashAccountId = TextEditingController(text: '1');
+  String operation = 'daily';
+  bool busy = false;
+
+  @override
+  void dispose() {
+    employeeId.dispose();
+    amount.dispose();
+    notes.dispose();
+    cashAccountId.dispose();
+    super.dispose();
+  }
+
+  Future<void> save() async {
+    final id = int.tryParse(employeeId.text.trim()) ?? 0;
+    final value = double.tryParse(amount.text.trim()) ?? 0;
+    final cashId = int.tryParse(cashAccountId.text.trim()) ?? 0;
+    if (id <= 0 || value <= 0 || cashId <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تحقق من الموظف والمبلغ والصندوق.')));
+      return;
+    }
+    setState(() => busy = true);
+    try {
+      final repository = PayrollRepository();
+      if (operation == 'daily') {
+        await repository.addEmployeeDailyExpense(id,
+            amount: value,
+            expenseDate: DateTime.now(),
+            cashAccountId: cashId,
+            notes: notes.text.trim().isEmpty ? null : notes.text.trim());
+      } else {
+        await repository.addEmployeeAdvance(id,
+            amount: value,
+            advanceDate: DateTime.now(),
+            cashAccountId: cashId,
+            notes: notes.text.trim().isEmpty ? null : notes.text.trim());
+      }
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('تم حفظ العملية من المسار الرسمي للموظف.')));
+    } catch (error) {
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.toString())));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      ListView(padding: const EdgeInsets.all(12), children: [
+        TextField(
+            controller: employeeId,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'معرف الموظف الرسمي')),
+        const SizedBox(height: 8),
+        SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'daily', label: Text('مصروف يومي')),
+              ButtonSegment(value: 'advance', label: Text('سلفة'))
+            ],
+            selected: {
+              operation
+            },
+            onSelectionChanged: busy
+                ? null
+                : (values) => setState(() => operation = values.first)),
+        const SizedBox(height: 8),
+        TextField(
+            controller: amount,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration:
+                const InputDecoration(labelText: 'المبلغ', suffixText: 'YER')),
+        const SizedBox(height: 8),
+        TextField(
+            controller: cashAccountId,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'الصندوق')),
+        const SizedBox(height: 8),
+        TextField(
+            controller: notes,
+            decoration: const InputDecoration(labelText: 'ملاحظة')),
+        const SizedBox(height: 12),
+        FilledButton.icon(
+            onPressed: busy ? null : save,
+            icon: busy
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.save_outlined),
+            label: const Text('حفظ')),
+      ]);
+}
+
+class _EnterpriseExpenseDraftLine {
+  final amount = TextEditingController();
+  final details = TextEditingController();
+  final notes = TextEditingController();
+  DateTime expenseDate = DateTime.now();
+
+  void dispose() {
+    amount.dispose();
+    details.dispose();
+    notes.dispose();
+  }
 }
 
 class FinancialReconciliationScreen extends StatelessWidget {

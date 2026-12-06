@@ -58,7 +58,7 @@ Widget screenForIndex(
   if (index == 8) return SupplierPurchasingOperationsScreen(auth: auth);
   if (index == 9) return const EmployeesScreen(initialTab: 0);
   if (index == 10) return const EmployeesScreen(initialTab: 3);
-  if (index == 12) return const FinancialScreen();
+  if (index == 12) return FinancialScreen(auth: auth);
   if (index == 13) return const PricingScreen();
   if (index == 14) return const LoyaltyDashboardScreen();
   if (index == 15) return const MessagesScreen();

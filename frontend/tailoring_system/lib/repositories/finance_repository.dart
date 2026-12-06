@@ -1,14 +1,20 @@
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:uuid/uuid.dart';
 
+import '../core/authenticated_api_client.dart';
 import '../models/finance_models.dart';
+import '../services/auth_state.dart';
 
 class FinanceRepository {
-  FinanceRepository({http.Client? client}) : _client = client ?? http.Client();
+  FinanceRepository({http.Client? client, AuthState? auth})
+      : _client = client ?? http.Client(),
+        _auth = auth ?? AuthState.instance;
   static const _baseUrl = String.fromEnvironment('LUMAR_API_URL',
       defaultValue: 'http://127.0.0.1:5093');
   final http.Client _client;
+  final AuthState _auth;
 
   Future<List<T>> _list<T>(String path, T Function(JsonMap) fromJson) async {
     final response = await _client.get(Uri.parse('$_baseUrl$path'));
@@ -94,11 +100,16 @@ class FinanceRepository {
     for (final account in accounts) {
       final matchesId = account.id == generalCashAccountId;
       final isActive = account.isActive;
-      final isReceiptEligible = !requireReceiptEnabled || account.isReceiptEnabled;
+      final isReceiptEligible =
+          !requireReceiptEnabled || account.isReceiptEnabled;
       final isDisbursementEligible =
           !requireDisbursementEnabled || account.isDisbursementEnabled;
       final isYER = (account.currencyCode ?? '').trim().toUpperCase() == 'YER';
-      if (matchesId && isActive && isReceiptEligible && isDisbursementEligible && isYER) {
+      if (matchesId &&
+          isActive &&
+          isReceiptEligible &&
+          isDisbursementEligible &&
+          isYER) {
         return account;
       }
     }
@@ -108,6 +119,50 @@ class FinanceRepository {
 
   Future<List<CashMovement>> getCashMovements() =>
       _list('/finance/cash-movements', CashMovement.fromJson);
+  Future<List<EnterpriseExpenseSummary>> getEnterpriseExpenses(
+      {int? year, int? month}) async {
+    final query = <String>[];
+    if (year != null) query.add('year=$year');
+    if (month != null) query.add('month=$month');
+    final suffix = query.isEmpty ? '' : '?${query.join('&')}';
+    return _list('/finance/enterprise-expenses$suffix',
+        EnterpriseExpenseSummary.fromJson);
+  }
+
+  Future<JsonMap> createEnterpriseExpenses(
+      {required int cashAccountId,
+      required List<EnterpriseExpenseLine> lines}) async {
+    return AuthenticatedApiClient(auth: _auth, client: _client)
+        .postObject('/finance/enterprise-expenses', {
+      'cashAccountId': cashAccountId,
+      'batchOperationId': const Uuid().v4(),
+      'lines': lines.map((line) => line.toJson()).toList(growable: false),
+    });
+  }
+
+  Future<List<FixedAsset>> getFixedAssets() =>
+      _list('/finance/fixed-assets', FixedAsset.fromJson);
+
+  Future<CashCapitalFundingResult> fundCashCapital({
+    required int cashAccountId,
+    required double amount,
+    required DateTime fundingDate,
+    required String referenceNumber,
+    String? notes,
+    required String sourceOperationId,
+  }) async {
+    final result = await AuthenticatedApiClient(auth: _auth, client: _client)
+        .postObject('/finance/cash-capital-funding', {
+      'cashAccountId': cashAccountId,
+      'amount': amount,
+      'fundingDate': fundingDate.toIso8601String().substring(0, 10),
+      'referenceNumber': referenceNumber,
+      'notes': notes,
+      'sourceOperationId': sourceOperationId,
+    });
+    return CashCapitalFundingResult.fromJson(result);
+  }
+
   Future<List<CustomerLedgerEntry>> getCustomerLedger(int customerId) => _list(
       '/finance/customers/$customerId/ledger', CustomerLedgerEntry.fromJson);
   Future<List<SupplierLedgerEntry>> getSupplierLedger(int supplierId) => _list(

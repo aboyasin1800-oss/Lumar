@@ -1,7 +1,14 @@
+using LUMAR_ERP_API_V2.Authorization;
+using LUMAR_ERP_API_V2.Configuration;
 using LUMAR_ERP_API_V2.Controllers;
+using LUMAR_ERP_API_V2.Data;
+using LUMAR_ERP_API_V2.DTOs.Auth;
 using LUMAR_ERP_API_V2.DTOs.Finance;
+using LUMAR_ERP_API_V2.FinancialFoundation;
 using LUMAR_ERP_API_V2.Services;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace LUMAR_ERP_API_V2.Tests;
@@ -11,15 +18,32 @@ public sealed class FinanceControllerLedgerDrilldownTests
     [Fact]
     public async Task GetLedgerAccountDetails_WhenAccountDoesNotExist_ReturnsNotFound()
     {
-        var controller = new FinanceController(new FakeFinanceService());
+        var options = Options.Create(new DatabaseOptions
+        {
+            ConnectionString = "Server=YASIN-YASIN\\SQLEXPRESS;Database=LUMAR_ERP_ES_VALIDATION_R3;Integrated Security=True;TrustServerCertificate=True"
+        });
+        var controller = new FinanceController(
+            new FakeFinanceService(),
+            new OperationalSqlConnectionFactory(options),
+            new MissingUserContext(),
+            new CashCapitalFundingRuntime(),
+            new Es7OperationalAudit(NullLogger<Es7OperationalAudit>.Instance));
 
         var result = await controller.GetLedgerAccountDetails(999, CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result.Result);
     }
 
+    private sealed class MissingUserContext : IAuthenticatedUserContext
+    {
+        public Task<CurrentUserDto?> GetCurrentUserAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult<CurrentUserDto?>(null);
+    }
+
     private sealed class FakeFinanceService : IFinanceService
     {
+        public Task<IReadOnlyList<EnterpriseExpenseSummaryDto>> GetEnterpriseExpensesAsync(int? year, int? month, CancellationToken ct) => Task.FromResult<IReadOnlyList<EnterpriseExpenseSummaryDto>>(Array.Empty<EnterpriseExpenseSummaryDto>());
+        public Task<IReadOnlyList<FixedAssetDto>> GetFixedAssetsAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<FixedAssetDto>>(Array.Empty<FixedAssetDto>());
         public Task<IReadOnlyList<FinancialTransactionDto>> GetTransactionsAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<FinancialTransactionDto>>(Array.Empty<FinancialTransactionDto>());
         public Task<IReadOnlyList<JournalEntryDto>> GetJournalEntriesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<JournalEntryDto>>(Array.Empty<JournalEntryDto>());
         public Task<JournalEntryDto?> GetJournalEntryAsync(int id, CancellationToken ct) => Task.FromResult<JournalEntryDto?>(null);

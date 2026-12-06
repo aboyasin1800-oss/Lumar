@@ -2,6 +2,30 @@ using System.Text.Json; using LUMAR_ERP_API_V2.Data; using LUMAR_ERP_API_V2.DTOs
 namespace LUMAR_ERP_API_V2.Repositories;
 public sealed class FinanceRepository(ReadOnlySqlConnectionFactory connections) : IFinanceRepository
 {
+    public Task<IReadOnlyList<EnterpriseExpenseSummaryDto>> GetEnterpriseExpensesAsync(int? year, int? month, CancellationToken ct)
+    {
+        var sql = """
+            SELECT ee.EnterpriseExpenseId,ee.CashAccountId,ca.AccountName,ee.Amount,ee.ExpenseDate,
+                   ee.Details,ee.Notes,ee.ReferenceNumber,ee.Status,ee.FirstSavedAt,ee.CreatedAt,ee.UpdatedAt,ee.SourceOperationId
+            FROM dbo.EnterpriseExpenses ee
+            INNER JOIN dbo.CashAccounts ca ON ca.CashAccountId=ee.CashAccountId
+            WHERE (@year IS NULL OR YEAR(ee.ExpenseDate)=@year)
+              AND (@month IS NULL OR MONTH(ee.ExpenseDate)=@month)
+            ORDER BY ee.ExpenseDate DESC,ee.EnterpriseExpenseId DESC;
+            """;
+        return QueryAsync(sql, year, month, ct, r => new EnterpriseExpenseSummaryDto(r.GetInt64(0),r.GetInt32(1),r.GetString(2),r.GetDecimal(3),DateOnly.FromDateTime(r.GetDateTime(4)),r.GetString(5),r.NullableString("Notes"),r.GetString(7),r.GetString(8),r.GetDateTime(9),r.GetDateTime(10),r.NullableDateTime("UpdatedAt"),r.GetGuid(12)));
+    }
+
+    public Task<IReadOnlyList<FixedAssetDto>> GetFixedAssetsAsync(CancellationToken ct) => QueryAsync("""
+        SELECT fa.FixedAssetId, fa.AssetName, fa.Category, fa.Description, fa.OriginalValue,
+               fa.Quantity, fa.AcquisitionDate, fa.Status, fa.ReferenceNumber,
+               fa.SupplierId, s.SupplierName, fa.SupplierInvoiceId,
+               si.InvoiceNumber, fa.SupplierInvoiceLineId, fa.CreatedAt
+        FROM dbo.FixedAssets fa
+        INNER JOIN dbo.Suppliers s ON s.SupplierId = fa.SupplierId
+        INNER JOIN dbo.SupplierFinancialInvoices si ON si.SupplierInvoiceId = fa.SupplierInvoiceId
+        ORDER BY fa.CreatedAt DESC, fa.FixedAssetId DESC
+        """, null, r => new FixedAssetDto(r.GetInt64(0), r.GetString(1), r.GetString(2), r.NullableString("Description"), r.GetDecimal(4), r.GetDecimal(5), r.GetDateTime(6), r.GetString(7), r.GetString(8), r.GetInt32(9), r.GetString(10), r.GetInt32(11), r.GetString(12), r.GetInt64(13), r.GetDateTime(14)), ct);
     public Task<IReadOnlyList<FinancialTransactionDto>> GetTransactionsAsync(CancellationToken ct) => QueryAsync("SELECT FinancialTransactionId, ReferenceNumber, TransactionType, Amount, Description, CreatedAt FROM dbo.FinancialTransactions ORDER BY CreatedAt DESC, FinancialTransactionId DESC", null, r => new FinancialTransactionDto(r.GetInt32(0), r.GetString(1), r.GetString(2), r.GetDecimal(3), r.NullableString("Description"), r.GetDateTime(5)), ct);
     public Task<IReadOnlyList<JournalEntryDto>> GetJournalEntriesAsync(CancellationToken ct) => QueryAsync(JournalSummarySql + " ORDER BY je.EntryDate DESC, je.JournalEntryId DESC", null, MapJournal, ct);
     public async Task<JournalEntryDto?> GetJournalEntryAsync(int id, CancellationToken ct) => (await QueryAsync(JournalSummarySql + " HAVING je.JournalEntryId = @id", id, MapJournal, ct)).FirstOrDefault();
@@ -528,5 +552,18 @@ public sealed class FinanceRepository(ReadOnlySqlConnectionFactory connections) 
         GROUP BY je.JournalEntryId, je.ReferenceNumber, je.Description, je.EntryDate, je.CreatedAt
         """;
     private static JournalEntryDto MapJournal(SqlDataReader reader) => new(reader.GetInt32(0), reader.GetString(1), reader.NullableString("Description"), reader.GetDateTime(3), reader.GetDateTime(4), reader.GetDecimal(5), reader.GetDecimal(6), reader.GetInt32(7));
+    private async Task<IReadOnlyList<T>> QueryAsync<T>(string sql, int? year, int? month, CancellationToken ct, Func<SqlDataReader, T> map)
+    {
+        await using var connection = connections.Create();
+        await connection.OpenAsync(ct);
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@year", year ?? (object)DBNull.Value);
+        command.Parameters.AddWithValue("@month", month ?? (object)DBNull.Value);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var items = new List<T>();
+        while (await reader.ReadAsync(ct)) items.Add(map(reader));
+        return items;
+    }
+
     private async Task<IReadOnlyList<T>> QueryAsync<T>(string sql, int? id, Func<SqlDataReader, T> map, CancellationToken ct) { await using var connection = connections.Create(); await connection.OpenAsync(ct); await using var command = new SqlCommand(sql, connection); if (id.HasValue) command.Parameters.AddWithValue("@id", id.Value); await using var reader = await command.ExecuteReaderAsync(ct); var items = new List<T>(); while (await reader.ReadAsync(ct)) items.Add(map(reader)); return items; }
 }

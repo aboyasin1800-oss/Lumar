@@ -15,7 +15,8 @@ public sealed record FoundationPostingRequest(
     int? CashAccountId = null,
     string? RecipientType = null,
     long? RecipientId = null,
-    string CurrencyCode = "YER");
+    string CurrencyCode = "YER",
+    DateOnly? EntryDate = null);
 
 public sealed record FoundationPostingResult(long AccountingEventId, bool IsExisting);
 
@@ -140,6 +141,54 @@ public static class FoundationPostingGateway
                 await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        private static async Task EnsureSupplierFixedAssetInvoiceContractAsync(SqlConnection connection, SqlTransaction transaction, byte accountingEventType, string sourceType, CancellationToken cancellationToken)
+        {
+                if (accountingEventType != 37 || !string.Equals(sourceType, "SupplierInvoice", StringComparison.OrdinalIgnoreCase))
+                        return;
+
+                await using var command = new SqlCommand(@"
+                        DECLARE @fixedAssetId int = (SELECT TOP (1) LedgerAccountId FROM dbo.LedgerAccounts WITH (UPDLOCK, HOLDLOCK) WHERE AccountCode = N'1500' AND AccountType = N'Asset' ORDER BY LedgerAccountId);
+                        DECLARE @supplierLiabilityId int = (SELECT TOP (1) LedgerAccountId FROM dbo.LedgerAccounts WITH (UPDLOCK, HOLDLOCK) WHERE AccountCode = N'2100' AND IsActive = 1 ORDER BY LedgerAccountId);
+                        IF @fixedAssetId IS NULL OR @supplierLiabilityId IS NULL
+                            THROW 52720, N'Approved fixed asset supplier invoice accounts are unavailable.', 1;
+
+                        IF NOT EXISTS (SELECT 1 FROM dbo.AccountRoleMappings WITH (UPDLOCK, HOLDLOCK) WHERE AccountRole = N'FixedAsset')
+                            INSERT dbo.AccountRoleMappings (AccountRole, LedgerAccountId, IsEnabled)
+                            VALUES (N'FixedAsset', @fixedAssetId, 1);
+                        ELSE
+                            UPDATE dbo.AccountRoleMappings WITH (UPDLOCK, HOLDLOCK)
+                            SET LedgerAccountId = @fixedAssetId, IsEnabled = 1
+                            WHERE AccountRole = N'FixedAsset';
+
+                        IF NOT EXISTS (SELECT 1 FROM dbo.AccountRoleMappings WITH (UPDLOCK, HOLDLOCK) WHERE AccountRole = N'SupplierLiability')
+                            INSERT dbo.AccountRoleMappings (AccountRole, LedgerAccountId, IsEnabled)
+                            VALUES (N'SupplierLiability', @supplierLiabilityId, 1);
+                        ELSE
+                            UPDATE dbo.AccountRoleMappings WITH (UPDLOCK, HOLDLOCK)
+                            SET LedgerAccountId = @supplierLiabilityId, IsEnabled = 1
+                            WHERE AccountRole = N'SupplierLiability';
+
+                        IF NOT EXISTS (SELECT 1 FROM dbo.AccountingEventDefinitions WITH (UPDLOCK, HOLDLOCK) WHERE AccountingEventType = 37)
+                            INSERT dbo.AccountingEventDefinitions (AccountingEventType, EventName, SourceType, DebitAccountRole, CreditAccountRole, CashDirection, RequiresCashMovement, LiabilityImpact, ExpenseImpact, InventoryImpact, IsEnabled, IsBusinessRuntimeEnabled)
+                            VALUES (37, N'SupplierFixedAssetInvoice', N'SupplierInvoice', N'FixedAsset', N'SupplierLiability', NULL, 0, 1, 0, 0, 1, 0);
+                        ELSE
+                            UPDATE dbo.AccountingEventDefinitions WITH (UPDLOCK, HOLDLOCK)
+                            SET EventName = N'SupplierFixedAssetInvoice',
+                                SourceType = N'SupplierInvoice',
+                                DebitAccountRole = N'FixedAsset',
+                                CreditAccountRole = N'SupplierLiability',
+                                CashDirection = NULL,
+                                RequiresCashMovement = 0,
+                                LiabilityImpact = 1,
+                                ExpenseImpact = 0,
+                                InventoryImpact = 0,
+                                IsEnabled = 1,
+                                IsBusinessRuntimeEnabled = 0
+                            WHERE AccountingEventType = 37;", connection, transaction);
+
+                await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
         internal static async Task<FoundationPostingResult> ReverseFabricPartialAsync(
                 SqlConnection connection, SqlTransaction transaction, long reversalId, long originalEventId,
                 Guid operationId, string reference, string reason, string actor, CancellationToken cancellationToken)
@@ -193,6 +242,7 @@ public static class FoundationPostingGateway
     public static async Task<FoundationPostingResult> PostAsync(SqlConnection connection, SqlTransaction transaction, FoundationPostingRequest request, CancellationToken cancellationToken)
     {
         await EnsureSupplierInvoiceContractAsync(connection, transaction, request.AccountingEventType, request.SourceType, cancellationToken);
+        await EnsureSupplierFixedAssetInvoiceContractAsync(connection, transaction, request.AccountingEventType, request.SourceType, cancellationToken);
         await EnsureEmployeeExpenseContractAsync(connection, transaction, request.AccountingEventType, request.SourceType, cancellationToken);
 
         await using var command = new SqlCommand("dbo.usp_PostFoundationAccountingEvent", connection, transaction) { CommandType = CommandType.StoredProcedure };
@@ -208,6 +258,7 @@ public static class FoundationPostingGateway
         command.Parameters.Add("@CashAccountId", SqlDbType.Int).Value = request.CashAccountId ?? (object)DBNull.Value;
         command.Parameters.Add("@RecipientType", SqlDbType.NVarChar, 50).Value = request.RecipientType ?? (object)DBNull.Value;
         command.Parameters.Add("@RecipientId", SqlDbType.BigInt).Value = request.RecipientId ?? (object)DBNull.Value;
+        command.Parameters.Add("@EntryDate", SqlDbType.Date).Value = request.EntryDate?.ToDateTime(TimeOnly.MinValue) ?? (object)DBNull.Value;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         FoundationPostingResult? result = null;
         do

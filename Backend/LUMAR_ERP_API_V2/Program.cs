@@ -90,6 +90,7 @@ builder.Services.AddScoped<IPieceWageRepository, PieceWageRepository>();
 builder.Services.AddScoped<IEmployeeRepository, EmployeeRepository>();
 builder.Services.AddScoped<IPayrollRepository, PayrollRepository>();
 builder.Services.AddScoped<IFinanceRepository, FinanceRepository>();
+builder.Services.AddScoped<CashCapitalFundingRuntime>();
 builder.Services.AddScoped<ISupplierRepository, SupplierRepository>();
 builder.Services.AddScoped<ISupplierMessagingRepository, SupplierMessagingRepository>();
 builder.Services.AddScoped<ISupplierPaymentResponseRepository, SupplierPaymentResponseRepository>();
