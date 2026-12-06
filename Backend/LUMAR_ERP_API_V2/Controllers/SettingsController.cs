@@ -12,10 +12,11 @@ namespace LUMAR_ERP_API_V2.Controllers;
 public sealed class SettingsController(
     ISettingsService service,
     IAuthenticatedUserContext userContext,
-    ILogger<SettingsController> logger) : ControllerBase
+    ILogger<SettingsController> logger,
+    DocumentHeaderImageStorageService? documentHeaderImageStorage = null) : ControllerBase
 {
     internal SettingsController(ISettingsService service, IAuthenticatedUserContext userContext)
-        : this(service, userContext, NullLogger<SettingsController>.Instance)
+        : this(service, userContext, NullLogger<SettingsController>.Instance, null)
     {
     }
 
@@ -148,6 +149,28 @@ public sealed class SettingsController(
         var normalized = role.Trim();
         return string.Equals(normalized, "Admin", StringComparison.OrdinalIgnoreCase)
             || string.Equals(normalized, "System Administrator", StringComparison.OrdinalIgnoreCase);
+    }
+
+    [HttpPost("header-image-upload")]
+    [RequestSizeLimit(10 * 1024 * 1024)]
+    public async Task<ActionResult<DocumentHeaderImageUploadResult>> UploadHeaderImage(
+        IFormFile? file,
+        CancellationToken cancellationToken)
+    {
+        if (documentHeaderImageStorage is null)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "خدمة رفع صورة الرأس غير متاحة.");
+        if (file is null || file.Length == 0)
+            return BadRequest("يجب اختيار صورة للرأس.");
+
+        try
+        {
+            var result = await documentHeaderImageStorage.SaveAsync(file, cancellationToken);
+            return Ok(result);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(exception.Message);
+        }
     }
 
     [HttpPut("currency")]

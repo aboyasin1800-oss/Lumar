@@ -1,8 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
 
+import '../../core/document_printing.dart';
 import '../../core/ui_palette.dart';
 
 class PrintSettingsScreen extends StatefulWidget {
@@ -23,6 +27,10 @@ class _PrintSettingsScreenState extends State<PrintSettingsScreen> {
   String? _error;
   final Map<String, TextEditingController> _controllers = {};
   bool _useImage = false;
+  File? _selectedImageFile;
+  Uint8List? _previewBytes;
+  String? _selectedImageName;
+  String _headerImageValue = '';
 
   @override
   void initState() {
@@ -45,43 +53,28 @@ class _PrintSettingsScreenState extends State<PrintSettingsScreen> {
     });
 
     try {
-      final keys = [
-        'MeasurementCardHeaderImage',
-        'MeasurementCardHeaderUseImage',
-        'MeasurementCardHeaderName',
-        'MeasurementCardLocation',
-        'MeasurementCardPhone1',
-        'MeasurementCardPhone2',
-      ];
+      final header = await DocumentPrintSupport.loadHeaderSettings(_baseUrl);
 
-      final entries = <String, String>{};
-      for (final key in keys) {
-        final response = await http.get(
-          Uri.parse('$_baseUrl/settings/by-key/${Uri.encodeComponent(key)}'),
-        );
-        if (response.statusCode >= 200 && response.statusCode < 300) {
-          final decoded = jsonDecode(response.body);
-          if (decoded is Map<String, dynamic>) {
-            entries[key] = (decoded['settingValue'] ?? '').toString();
-          }
-        }
+      for (final controller in _controllers.values) {
+        controller.dispose();
       }
+      _controllers.clear();
 
       final controllerMap = {
         'MeasurementCardHeaderImage': TextEditingController(
-          text: entries['MeasurementCardHeaderImage'] ?? '',
+          text: header.imageValue,
         ),
         'MeasurementCardHeaderName': TextEditingController(
-          text: entries['MeasurementCardHeaderName'] ?? '',
+          text: header.name,
         ),
         'MeasurementCardLocation': TextEditingController(
-          text: entries['MeasurementCardLocation'] ?? '',
+          text: header.location,
         ),
         'MeasurementCardPhone1': TextEditingController(
-          text: entries['MeasurementCardPhone1'] ?? '',
+          text: header.phone1,
         ),
         'MeasurementCardPhone2': TextEditingController(
-          text: entries['MeasurementCardPhone2'] ?? '',
+          text: header.phone2,
         ),
       };
 
@@ -89,7 +82,15 @@ class _PrintSettingsScreenState extends State<PrintSettingsScreen> {
         _controllers[entry.key] = entry.value;
       }
 
-      _useImage = _toBool(entries['MeasurementCardHeaderUseImage']);
+      _useImage = header.useImage;
+      _headerImageValue = header.imageValue;
+      _selectedImageFile = null;
+      _selectedImageName = null;
+      _previewBytes = header.useImage
+          ? await DocumentPrintSupport.loadCachedHeaderImageBytes(
+              header.imageValue,
+            )
+          : null;
       if (!mounted) return;
       setState(() => _loading = false);
     } catch (error) {
@@ -101,28 +102,103 @@ class _PrintSettingsScreenState extends State<PrintSettingsScreen> {
     }
   }
 
-  bool _toBool(String? value) {
-    final normalized = (value ?? '').trim().toLowerCase();
-    return normalized == 'true' || normalized == '1' || normalized == 'yes';
+  Future<void> _pickHeaderImage() async {
+    try {
+      final picked = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 2000,
+        imageQuality: 90,
+      );
+      if (picked == null) return;
+
+      final file = File(picked.path);
+      if (!await file.exists()) {
+        throw Exception('الملف المختار غير موجود.');
+      }
+
+      final extension = picked.name.toLowerCase().split('.').last;
+      if (!const {'png', 'jpg', 'jpeg'}.contains(extension)) {
+        throw Exception('اختر صورة PNG أو JPG/JPEG فقط.');
+      }
+
+      final bytes = await file.readAsBytes();
+      if (!mounted) return;
+      setState(() {
+        _selectedImageFile = file;
+        _selectedImageName = picked.name;
+        _previewBytes = bytes;
+        _useImage = true;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(error.toString().replaceFirst('Exception: ', ''))),
+      );
+    }
+  }
+
+  void _removeHeaderImage() {
+    setState(() {
+      _selectedImageFile = null;
+      _selectedImageName = null;
+      _previewBytes = null;
+      _headerImageValue = '';
+      _useImage = false;
+    });
   }
 
   Future<void> _save() async {
     final payload = <String, String>{};
-    payload['MeasurementCardHeaderUseImage'] = _useImage ? 'true' : 'false';
-    payload['MeasurementCardHeaderImage'] =
-        _controllers['MeasurementCardHeaderImage']?.text.trim() ?? '';
-    payload['MeasurementCardHeaderName'] =
-        _controllers['MeasurementCardHeaderName']?.text.trim() ?? '';
-    payload['MeasurementCardLocation'] =
-        _controllers['MeasurementCardLocation']?.text.trim() ?? '';
-    payload['MeasurementCardPhone1'] =
-        _controllers['MeasurementCardPhone1']?.text.trim() ?? '';
-    payload['MeasurementCardPhone2'] =
-        _controllers['MeasurementCardPhone2']?.text.trim() ?? '';
 
     setState(() => _saving = true);
 
     try {
+      if (_selectedImageFile != null) {
+        final request = http.MultipartRequest(
+          'POST',
+          Uri.parse('$_baseUrl/settings/header-image-upload'),
+        );
+        request.files.add(
+          await http.MultipartFile.fromPath(
+            'file',
+            _selectedImageFile!.path,
+            filename: _selectedImageName,
+          ),
+        );
+
+        final streamed = await request.send();
+        final response = await http.Response.fromStream(streamed);
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          throw Exception('تعذر رفع صورة الرأس: ${response.body.trim()}');
+        }
+
+        final decoded = jsonDecode(response.body);
+        if (decoded is! Map<String, dynamic>) {
+          throw Exception('استجابة رفع صورة الرأس غير صالحة.');
+        }
+        final uploadedUrl = (decoded['url'] ??
+                decoded['relativeUrl'] ??
+                decoded['documentAssetUrl'])
+            ?.toString()
+            .trim();
+        if (uploadedUrl == null || uploadedUrl.isEmpty) {
+          throw Exception('لم يتم إرجاع مرجع صورة الرأس بعد الرفع.');
+        }
+        _headerImageValue = uploadedUrl;
+      }
+
+      payload['MeasurementCardHeaderUseImage'] = _useImage ? 'true' : 'false';
+      payload['MeasurementCardHeaderImage'] = _headerImageValue;
+      payload['MeasurementCardHeaderName'] =
+          _controllers['MeasurementCardHeaderName']?.text.trim() ?? '';
+      payload['MeasurementCardLocation'] =
+          _controllers['MeasurementCardLocation']?.text.trim() ?? '';
+      payload['MeasurementCardPhone1'] =
+          _controllers['MeasurementCardPhone1']?.text.trim() ?? '';
+      payload['MeasurementCardPhone2'] =
+          _controllers['MeasurementCardPhone2']?.text.trim() ?? '';
+
       final response = await http.put(
         Uri.parse('$_baseUrl/settings/print-config'),
         headers: {'Content-Type': 'application/json'},
@@ -132,6 +208,15 @@ class _PrintSettingsScreenState extends State<PrintSettingsScreen> {
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw Exception('تعذر حفظ إعدادات الطباعة: ${response.statusCode}');
       }
+
+      await DocumentPrintSupport.updateHeaderSettingsCache(_baseUrl, payload);
+      _selectedImageFile = null;
+      _selectedImageName = null;
+      _previewBytes = _useImage
+          ? await DocumentPrintSupport.loadCachedHeaderImageBytes(
+              _headerImageValue,
+            )
+          : null;
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -166,7 +251,12 @@ class _PrintSettingsScreenState extends State<PrintSettingsScreen> {
                     useImage: _useImage,
                     controllers: _controllers,
                     saving: _saving,
-                    onUseImageChanged: (value) => setState(() => _useImage = value),
+                    previewBytes: _previewBytes,
+                    selectedImageName: _selectedImageName,
+                    onUseImageChanged: (value) =>
+                        setState(() => _useImage = value),
+                    onPickImage: _pickHeaderImage,
+                    onRemoveImage: _removeHeaderImage,
                     onSave: _save,
                   ),
       ),
@@ -179,14 +269,22 @@ class _PrintSettingsContent extends StatelessWidget {
     required this.useImage,
     required this.controllers,
     required this.saving,
+    required this.previewBytes,
+    required this.selectedImageName,
     required this.onUseImageChanged,
+    required this.onPickImage,
+    required this.onRemoveImage,
     required this.onSave,
   });
 
   final bool useImage;
   final Map<String, TextEditingController> controllers;
   final bool saving;
+  final Uint8List? previewBytes;
+  final String? selectedImageName;
   final ValueChanged<bool> onUseImageChanged;
+  final VoidCallback onPickImage;
+  final VoidCallback onRemoveImage;
   final VoidCallback onSave;
 
   @override
@@ -220,16 +318,63 @@ class _PrintSettingsContent extends StatelessWidget {
                   value: useImage,
                   onChanged: onUseImageChanged,
                   title: const Text('استخدام صورة رأس المستند'),
-                  subtitle: const Text('عند التفعيل تظهر الصورة في المستندات، وإلا يستخدم النظام الرأس النصي.'),
+                  subtitle: const Text(
+                      'عند التفعيل تظهر الصورة في المستندات، وإلا يستخدم النظام الرأس النصي.'),
                 ),
                 const SizedBox(height: 12),
-                TextFormField(
-                  controller: controllers['MeasurementCardHeaderImage'],
-                  decoration: const InputDecoration(
-                    labelText: 'رابط أو مسار صورة الرأس',
-                    prefixIcon: Icon(Icons.image_outlined),
-                    border: OutlineInputBorder(),
+                Container(
+                  height: 180,
+                  decoration: BoxDecoration(
+                    color: UiPalette.screenBackground,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: UiPalette.borderSoft),
                   ),
+                  alignment: Alignment.center,
+                  child: previewBytes == null
+                      ? const Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.image_outlined, size: 42),
+                            SizedBox(height: 8),
+                            Text('لا توجد صورة لرأس المستند'),
+                          ],
+                        )
+                      : ClipRRect(
+                          borderRadius: BorderRadius.circular(7),
+                          child: Image.memory(
+                            previewBytes!,
+                            height: 178,
+                            fit: BoxFit.contain,
+                          ),
+                        ),
+                ),
+                if (selectedImageName != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    selectedImageName!,
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: onPickImage,
+                      icon: const Icon(Icons.add_photo_alternate_outlined),
+                      label: Text(previewBytes == null
+                          ? 'اختيار صورة'
+                          : 'تغيير الصورة'),
+                    ),
+                    if (previewBytes != null)
+                      TextButton.icon(
+                        onPressed: onRemoveImage,
+                        icon: const Icon(Icons.delete_outline),
+                        label: const Text('إزالة الصورة'),
+                      ),
+                  ],
                 ),
                 const SizedBox(height: 12),
                 TextFormField(

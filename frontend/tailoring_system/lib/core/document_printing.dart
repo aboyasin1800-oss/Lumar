@@ -1,7 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
@@ -138,12 +142,71 @@ class DocumentPrintSupport {
     return rows;
   }
 
-  static Future<pw.Font> loadArabicFont() async {
-    final fontData = await rootBundle.load('assets/fonts/Tahoma.ttf');
-    return pw.Font.ttf(fontData);
+  static pw.Font? _arabicFontCache;
+  static Future<pw.Font>? _arabicFontFuture;
+  static final Map<String, DocumentPrintHeader> _headerSettingsCache = {};
+  static final Map<String, Future<DocumentPrintHeader>> _headerSettingsFutures =
+      {};
+  static final Map<String, Future<Uint8List?>> _headerImageFutures = {};
+
+  static Future<pw.Font> loadArabicFont() {
+    final cached = _arabicFontCache;
+    if (cached != null) return Future.value(cached);
+
+    final existing = _arabicFontFuture;
+    if (existing != null) return existing;
+
+    final stopwatch = Stopwatch()..start();
+    final future = rootBundle.load('assets/fonts/Tahoma.ttf').then((fontData) {
+      final font = pw.Font.ttf(fontData);
+      _arabicFontCache = font;
+      if (kDebugMode) {
+        debugPrint(
+          '[PrintTiming] font_load_ms=${stopwatch.elapsedMilliseconds}',
+        );
+      }
+      return font;
+    });
+    _arabicFontFuture = future;
+    return future;
   }
 
-  static Future<DocumentPrintHeader> loadHeaderSettings(String baseUrl) async {
+  static Future<DocumentPrintHeader> loadHeaderSettings(String baseUrl) {
+    final cached = _headerSettingsCache[baseUrl];
+    if (cached != null) return Future.value(cached);
+
+    final existing = _headerSettingsFutures[baseUrl];
+    if (existing != null) return existing;
+
+    final stopwatch = Stopwatch()..start();
+    final future = _loadHeaderSettingsBestEffort(baseUrl).then((header) {
+      _headerSettingsCache[baseUrl] = header;
+      if (kDebugMode) {
+        debugPrint(
+          '[PrintTiming] settings_load_ms=${stopwatch.elapsedMilliseconds}',
+        );
+      }
+      return header;
+    });
+    _headerSettingsFutures[baseUrl] = future;
+    return future;
+  }
+
+  static Future<DocumentPrintHeader> _loadHeaderSettingsBestEffort(
+    String baseUrl,
+  ) async {
+    final diskHeader = await _readCachedHeaderSettings();
+    if (diskHeader != null) {
+      unawaited(_refreshHeaderSettings(baseUrl));
+      return diskHeader;
+    }
+
+    return _refreshHeaderSettings(baseUrl);
+  }
+
+  static Future<DocumentPrintHeader> _refreshHeaderSettings(
+    String baseUrl,
+  ) async {
     const keys = [
       'MeasurementCardHeaderImage',
       'MeasurementCardHeaderUseImage',
@@ -167,7 +230,93 @@ class DocumentPrintSupport {
         // Printing remains available with the text fallback when settings are unavailable.
       }
     }
-    return DocumentPrintHeader.fromSettings(entries);
+
+    final header = DocumentPrintHeader.fromSettings(entries);
+    _headerSettingsCache[baseUrl] = header;
+    await _writeCachedHeaderSettings(entries);
+    return header;
+  }
+
+  static Future<DocumentPrintHeader?> _readCachedHeaderSettings() async {
+    try {
+      final directory = await getApplicationSupportDirectory();
+      final file = File(
+        '${directory.path}${Platform.pathSeparator}lumar_print_header_settings.json',
+      );
+      if (!await file.exists()) return null;
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! Map) return null;
+      final entries = decoded.map(
+        (key, value) => MapEntry(key.toString(), value?.toString() ?? ''),
+      );
+      return DocumentPrintHeader.fromSettings(entries);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> _writeCachedHeaderSettings(
+    Map<String, String> entries,
+  ) async {
+    try {
+      final directory = await getApplicationSupportDirectory();
+      final file = File(
+        '${directory.path}${Platform.pathSeparator}lumar_print_header_settings.json',
+      );
+      await file.writeAsString(jsonEncode(entries), flush: true);
+    } catch (_) {
+      // Persistent caching is optional; in-memory printing remains available.
+    }
+  }
+
+  static Future<void> warmPrintResources(String baseUrl) async {
+    await Future.wait([
+      loadArabicFont(),
+      loadHeaderSettings(baseUrl),
+    ]);
+  }
+
+  static Future<void> updateHeaderSettingsCache(
+    String baseUrl,
+    Map<String, String> entries,
+  ) async {
+    final header = DocumentPrintHeader.fromSettings(entries);
+    _headerSettingsCache[baseUrl] = header;
+    _headerSettingsFutures.remove(baseUrl);
+    _headerImageFutures.clear();
+    await _deleteCachedHeaderImage();
+    await _writeCachedHeaderSettings(entries);
+
+    if (header.useImage && header.imageValue.isNotEmpty) {
+      final bytes = await _readImageBytes(header.imageValue);
+      if (bytes != null && bytes.isNotEmpty) {
+        await _writeCachedHeaderImage(header.imageValue, bytes);
+      }
+    }
+  }
+
+  static Future<Uint8List?> loadCachedHeaderImageBytes(
+    String imageValue,
+  ) async {
+    final cached = await _readCachedHeaderImage(imageValue);
+    if (cached != null) return cached;
+    return _readImageBytes(imageValue);
+  }
+
+  static Future<void> invalidateHeaderSettingsCache(String baseUrl) async {
+    _headerSettingsCache.remove(baseUrl);
+    _headerSettingsFutures.remove(baseUrl);
+    _headerImageFutures.clear();
+    await _deleteCachedHeaderImage();
+    try {
+      final directory = await getApplicationSupportDirectory();
+      final file = File(
+        '${directory.path}${Platform.pathSeparator}lumar_print_header_settings.json',
+      );
+      if (await file.exists()) await file.delete();
+    } catch (_) {
+      // Cache invalidation should not block printing settings changes.
+    }
   }
 
   static Future<pw.Widget> buildHeader(
@@ -234,28 +383,114 @@ class DocumentPrintSupport {
     };
   }
 
-  static Future<Uint8List?> _readImageBytes(String imageValue) async {
+  static Future<Uint8List?> _readImageBytes(String imageValue) {
     final safe = imageValue.trim();
-    if (safe.isEmpty) return null;
+    if (safe.isEmpty) return Future.value(null);
+
+    final existing = _headerImageFutures[safe];
+    if (existing != null) return existing;
+
+    final stopwatch = Stopwatch()..start();
+    final future = _resolveHeaderImageBytes(safe).then((bytes) {
+      if (kDebugMode) {
+        debugPrint(
+          '[PrintTiming] image_load_ms=${stopwatch.elapsedMilliseconds} bytes=${bytes?.length ?? 0}',
+        );
+      }
+      return bytes;
+    });
+    _headerImageFutures[safe] = future;
+    return future;
+  }
+
+  static Future<Uint8List?> _resolveHeaderImageBytes(String safe) async {
     try {
       if (safe.startsWith('data:image')) {
         return base64Decode(safe.split(',').last);
-      }
-      if (safe.startsWith('http')) {
-        final response = await http.get(Uri.parse(safe));
-        if (response.statusCode >= 200 && response.statusCode < 300) {
-          return response.bodyBytes;
-        }
-        return null;
       }
       if (safe.startsWith('assets/')) {
         final data = await rootBundle.load(safe);
         return data.buffer.asUint8List();
       }
+      if (safe.startsWith('/') || safe.startsWith('document-assets/')) {
+        final baseUrl = const String.fromEnvironment(
+          'LUMAR_API_URL',
+          defaultValue: 'http://127.0.0.1:5093',
+        );
+        final normalized = safe.startsWith('/') ? safe : '/$safe';
+        final response = await http.get(Uri.parse('$baseUrl$normalized'));
+        if (response.statusCode >= 200 && response.statusCode < 300) {
+          await _writeCachedHeaderImage(safe, response.bodyBytes);
+          return response.bodyBytes;
+        }
+        return null;
+      }
+      if (safe.startsWith('http')) {
+        final cached = await _readCachedHeaderImage(safe);
+        if (cached != null) return cached;
+
+        final response = await http.get(Uri.parse(safe));
+        if (response.statusCode >= 200 && response.statusCode < 300) {
+          await _writeCachedHeaderImage(safe, response.bodyBytes);
+          return response.bodyBytes;
+        }
+        return null;
+      }
     } catch (_) {
       return null;
     }
     return null;
+  }
+
+  static Future<Uint8List?> _readCachedHeaderImage(String imageValue) async {
+    try {
+      final directory = await getApplicationSupportDirectory();
+      final keyFile = File(
+        '${directory.path}${Platform.pathSeparator}lumar_print_header_image.key',
+      );
+      if (!await keyFile.exists()) return null;
+      if ((await keyFile.readAsString()).trim() != imageValue) return null;
+
+      final imageFile = File(
+        '${directory.path}${Platform.pathSeparator}lumar_print_header_image.bin',
+      );
+      if (!await imageFile.exists()) return null;
+      return await imageFile.readAsBytes();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> _deleteCachedHeaderImage() async {
+    try {
+      final directory = await getApplicationSupportDirectory();
+      for (final name in [
+        'lumar_print_header_image.bin',
+        'lumar_print_header_image.key',
+      ]) {
+        final file = File('${directory.path}${Platform.pathSeparator}$name');
+        if (await file.exists()) await file.delete();
+      }
+    } catch (_) {
+      // Cache invalidation is best-effort.
+    }
+  }
+
+  static Future<void> _writeCachedHeaderImage(
+    String imageValue,
+    Uint8List bytes,
+  ) async {
+    try {
+      final directory = await getApplicationSupportDirectory();
+      await File(
+        '${directory.path}${Platform.pathSeparator}lumar_print_header_image.bin',
+      ).writeAsBytes(bytes, flush: true);
+      await File(
+        '${directory.path}${Platform.pathSeparator}lumar_print_header_image.key',
+      ).writeAsString(imageValue, flush: true);
+    } catch (_) {
+      // Persistent image caching is optional.
+    }
   }
 }
 

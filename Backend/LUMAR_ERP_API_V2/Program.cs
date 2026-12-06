@@ -8,6 +8,7 @@ using LUMAR_ERP_API_V2.Repositories;
 using LUMAR_ERP_API_V2.Services;
 using LUMAR_ERP_API_V2.Utilities;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -71,6 +72,18 @@ builder.Services.AddSingleton<CampaignMediaStorageService>(_ => new CampaignMedi
     null,
     builder.Configuration["CampaignMedia:PublicBaseUrl"] ??
     Environment.GetEnvironmentVariable("LUMAR_CAMPAIGN_MEDIA_PUBLIC_BASE_URL") ??
+    Environment.GetEnvironmentVariable("LUMAR_PUBLIC_BACKEND_BASE_URL")));
+
+var documentAssetsRoot = Environment.GetEnvironmentVariable("LUMAR_DOCUMENT_ASSETS_ROOT")
+    ?? (builder.Environment.IsProduction()
+        ? builder.Configuration["LumarPaths:DocumentAssets"] ?? "/var/lib/lumar/backend/document-assets"
+        : Path.Combine(Environment.CurrentDirectory, "wwwroot", "document-assets"));
+Directory.CreateDirectory(documentAssetsRoot);
+builder.Services.AddSingleton<DocumentHeaderImageStorageService>(_ => new DocumentHeaderImageStorageService(
+    documentAssetsRoot,
+    null,
+    builder.Configuration["CampaignMedia:PublicBaseUrl"] ??
+    Environment.GetEnvironmentVariable("LUMAR_DOCUMENT_ASSETS_PUBLIC_BASE_URL") ??
     Environment.GetEnvironmentVariable("LUMAR_PUBLIC_BACKEND_BASE_URL")));
 builder.Services.AddScoped<IProductionProductTypeIdentityResolver, ProductionProductTypeIdentityResolver>();
 builder.Services.AddScoped<ICustomerRepository, CustomerRepository>();
@@ -209,6 +222,11 @@ builder.Services.AddScoped<ICancelledPieceDispositionService, CancelledPieceDisp
 var app = builder.Build();
 
 app.UseStaticFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    FileProvider = new PhysicalFileProvider(documentAssetsRoot),
+    RequestPath = "/document-assets"
+});
 app.UseMiddleware<SafeRequestCaptureMiddleware>();
 app.UseRouting();
 app.UseMiddleware<GlobalExceptionHandlingMiddleware>();

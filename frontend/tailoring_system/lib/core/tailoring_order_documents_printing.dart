@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -121,36 +120,58 @@ class TailoringOrderDocumentsPrinting {
 
   static Future<bool> printInitialReceipt(
       BuildContext context, int orderId) async {
+    final stopwatch = Stopwatch()..start();
     final data = await load(orderId);
+    debugPrint(
+      '[PrintTiming] receipt_live_load_ms=${stopwatch.elapsedMilliseconds}',
+    );
     final bytes = await _buildDocument(data, finalInvoice: false);
-    return _execute(context, bytes, 'إيصال طلب تفصيل',
+    final result = await _execute(context, bytes, 'إيصال طلب تفصيل',
         'tailoring_receipt_${data.order.number}');
+    debugPrint(
+        '[PrintTiming] receipt_total_ms=${stopwatch.elapsedMilliseconds}');
+    return result;
   }
 
   static Future<bool> printFinalInvoice(
       BuildContext context, int orderId) async {
+    final stopwatch = Stopwatch()..start();
     final data = await load(orderId);
     if (data.order.status.toLowerCase() != 'delivered') {
       throw StateError('لا يمكن طباعة الفاتورة قبل نجاح تسليم الطلب.');
     }
+    debugPrint(
+      '[PrintTiming] invoice_live_load_ms=${stopwatch.elapsedMilliseconds}',
+    );
     final bytes = await _buildDocument(data, finalInvoice: true);
-    return _execute(context, bytes, 'الفاتورة النهائية لطلب تفصيل',
+    final result = await _execute(
+        context,
+        bytes,
+        'الفاتورة النهائية لطلب تفصيل',
         'tailoring_invoice_${data.order.number}');
+    debugPrint(
+        '[PrintTiming] invoice_total_ms=${stopwatch.elapsedMilliseconds}');
+    return result;
   }
 
   static Future<Uint8List> _buildDocument(TailoringOrderPrintData data,
       {required bool finalInvoice}) async {
+    final stopwatch = Stopwatch()..start();
     final font = await DocumentPrintSupport.loadArabicFont();
     final header = await DocumentPrintSupport.loadHeaderSettings(
       const String.fromEnvironment('LUMAR_API_URL',
           defaultValue: 'http://127.0.0.1:5093'),
     );
-    return renderPdf(
+    final bytes = await renderPdf(
       data,
       finalInvoice: finalInvoice,
       font: font,
       header: header,
     );
+    debugPrint(
+      '[PrintTiming] document_build_ms=${stopwatch.elapsedMilliseconds} bytes=${bytes.length}',
+    );
+    return bytes;
   }
 
   @visibleForTesting
@@ -186,7 +207,8 @@ class TailoringOrderDocumentsPrinting {
     final title = pw.Text(
       finalInvoice ? 'الفاتورة النهائية لطلب تفصيل' : 'إيصال طلب تفصيل',
       textAlign: pw.TextAlign.center,
-      style: pw.TextStyle(font: font, fontSize: 16, fontWeight: pw.FontWeight.bold),
+      style: pw.TextStyle(
+          font: font, fontSize: 16, fontWeight: pw.FontWeight.bold),
     );
     final orderNumber = detail('رقم الطلب: ${data.order.number}', size: 11);
     final customerDetails = [
@@ -246,7 +268,9 @@ class TailoringOrderDocumentsPrinting {
               pw.Text(label,
                   textAlign: pw.TextAlign.center,
                   style: pw.TextStyle(
-                      font: font, fontSize: 10, fontWeight: pw.FontWeight.bold)),
+                      font: font,
+                      fontSize: 10,
+                      fontWeight: pw.FontWeight.bold)),
               pw.SizedBox(height: 2),
               pw.Text(money.format(amount),
                   textAlign: pw.TextAlign.center,
@@ -256,14 +280,16 @@ class TailoringOrderDocumentsPrinting {
           ),
         );
     final termsBox = pw.Container(
-      decoration: pw.BoxDecoration(
-          border: pw.Border.all(color: PdfColors.grey400)),
+      decoration:
+          pw.BoxDecoration(border: pw.Border.all(color: PdfColors.grey400)),
       padding: pw.EdgeInsets.all(finalInvoice ? 5 : 7),
       child: pw.Column(
         crossAxisAlignment: pw.CrossAxisAlignment.stretch,
         children: [
           pw.Text(
-              finalInvoice ? 'شروط الفاتورة' : ' عزيزي العميل تنبه لهذه الشروط ',
+              finalInvoice
+                  ? 'شروط الفاتورة'
+                  : ' عزيزي العميل تنبه لهذه الشروط ',
               textAlign: pw.TextAlign.right,
               style: pw.TextStyle(
                   font: font, fontSize: 11, fontWeight: pw.FontWeight.bold)),
@@ -362,13 +388,13 @@ class TailoringOrderDocumentsPrinting {
                       pw.SizedBox(height: 8),
                       itemsTable,
                       pw.SizedBox(height: 8),
-                        detail(
+                      detail(
                           'القيمة الإجمالية: ${money.format(data.order.totalAmount)}'),
-                        detail(
+                      detail(
                           'الخصم: ${money.format(data.order.discountAmount)}'),
-                        detail(
+                      detail(
                           'المدفوع مقدمًا: ${money.format(data.order.paidAmount)}'),
-                        detail(
+                      detail(
                           'المتبقي: ${money.format(data.order.remainingAmount)}'),
                       pw.SizedBox(height: 10),
                       termsBox,
@@ -388,7 +414,11 @@ class TailoringOrderDocumentsPrinting {
         await chooseTarget(context, finalInvoice: title.contains('الفاتورة'));
     if (target == null) return false;
     if (target == TailoringDocumentTarget.officePrinter) {
+      final stopwatch = Stopwatch()..start();
       await Printing.layoutPdf(onLayout: (_) => bytes);
+      debugPrint(
+        '[PrintTiming] layout_ms=${stopwatch.elapsedMilliseconds}',
+      );
       return true;
     }
     final defaultDirectory = Directory(r'D:\تجارب طباعة المقاسات والمستندات');
