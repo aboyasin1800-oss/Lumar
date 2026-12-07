@@ -324,17 +324,19 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
-        home: ProductionScreen(
-          api: api,
-          refreshInterval: const Duration(milliseconds: 80),
+        home: Scaffold(
+          body: ProductionScreen(
+            api: api,
+            refreshInterval: const Duration(milliseconds: 80),
+          ),
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
     expect(api.loadCount, 1);
 
-    await Future<void>.delayed(const Duration(milliseconds: 140));
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 140));
 
     expect(api.loadCount, greaterThanOrEqualTo(2));
   });
@@ -409,7 +411,7 @@ void main() {
 
     expect(find.text('قص'), findsWidgets);
     expect(find.text('خياطة'), findsWidgets);
-    expect(find.text('جاهز'), findsWidgets);
+    expect(find.text('جاهز:'), findsWidgets);
 
     final listView = tester.widget<ListView>(find.byType(ListView).last);
     final controller = listView.controller!;

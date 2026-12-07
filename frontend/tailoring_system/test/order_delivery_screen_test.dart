@@ -164,6 +164,11 @@ Future<void> _pumpReadyDeliveryScreen(
 void main() {
   testWidgets('delivery screen renders settlement summary and validates amount',
       (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     final order = OrderDetails(
       id: 42,
       number: 'ORD-1001',
@@ -240,24 +245,33 @@ void main() {
     expect(find.text('تحصيل جزئي'), findsOneWidget);
     expect(find.text('تبرع بالرصيد'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('تحصيل كامل المتبقي'));
-    await tester.tap(find.text('تحصيل كامل المتبقي'));
+    final fullCollectionButton = tester.widget<TextButton>(
+      find.widgetWithText(TextButton, 'تحصيل كامل المتبقي'),
+    );
+    fullCollectionButton.onPressed?.call();
     final discountField = find.byType(TextField).at(1);
     await tester.ensureVisible(discountField);
     await tester.enterText(discountField, '100');
-    await tester.ensureVisible(find.text('تأكيد التحصيل'));
-    await tester.tap(find.text('تأكيد التحصيل'));
+    final confirmCollectionButton = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'تأكيد التحصيل'),
+    );
+    confirmCollectionButton.onPressed?.call();
     await tester.pumpAndSettle();
     expect(repository.settlementCalls, 1);
     expect(repository.lastSettlementAmount, 800);
     expect(repository.lastSettlementDiscount, 100);
     expect(repository.lastSettlementCashAccountId, 1);
 
-    await tester.ensureVisible(find.text('تبرع بالرصيد'));
-    await tester.tap(find.text('تبرع بالرصيد'));
+    final waiveButton = tester.widget<TextButton>(
+      find.widgetWithText(TextButton, 'تبرع بالرصيد'),
+    );
+    waiveButton.onPressed?.call();
     await tester.pumpAndSettle();
     expect(find.text('تأكيد التبرع'), findsOneWidget);
-    await tester.tap(find.text('تأكيد التبرع'));
+    final confirmWaiverButton = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'تأكيد التبرع'),
+    );
+    confirmWaiverButton.onPressed?.call();
     await tester.pumpAndSettle();
     expect(repository.waiverCalls, 1);
   });

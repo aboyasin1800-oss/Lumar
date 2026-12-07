@@ -12,8 +12,8 @@ void main() {
     final client = MockClient((request) async {
       switch (request.url.path) {
         case '/employees/departments':
-          return http.Response(
-            jsonEncode([
+          return http.Response.bytes(
+            utf8.encode(jsonEncode([
               {
                 'departmentId': 1,
                 'departmentCode': 'D-01',
@@ -23,23 +23,23 @@ void main() {
                 'createdAt': '2024-01-01T00:00:00.000',
                 'updatedAt': null,
               },
-            ]),
+            ])),
             200,
             headers: {'Content-Type': 'application/json; charset=utf-8'},
           );
         case '/settings/production-routes/options':
-          return http.Response(jsonEncode(['بنطلون', 'قميص']), 200,
+          return http.Response.bytes(utf8.encode(jsonEncode(['بنطلون', 'قميص'])), 200,
               headers: {'Content-Type': 'application/json; charset=utf-8'});
         case '/settings/production-routes':
-          return http.Response(jsonEncode({'routes': []}), 200,
+          return http.Response.bytes(utf8.encode(jsonEncode({'routes': []})), 200,
               headers: {'Content-Type': 'application/json; charset=utf-8'});
         case '/employees':
           expect(request.method, 'POST');
           final body = jsonDecode(request.body);
           expect(body['fullName'], 'تجربة تتبع شاشة الموظف');
           expect(body['salaryType'], 'BasicSalary');
-          return http.Response(
-            jsonEncode({
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({
               'employeeId': 999,
               'employeeCode': 'MO-TRACE-01',
               'employeeName': 'تجربة تتبع شاشة الموظف',
@@ -74,7 +74,7 @@ void main() {
               'contractFilePath': null,
               'contractTemplateId': null,
               'contractText': null,
-            }),
+            })),
             201,
             headers: {'Content-Type': 'application/json; charset=utf-8'},
           );
@@ -85,11 +85,25 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
-        home: EmployeeFormScreen(
-          repository: EmployeeRepository(client: client),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: FilledButton(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => EmployeeFormScreen(
+                    repository: EmployeeRepository(client: client),
+                  ),
+                ),
+              ),
+              child: const Text('فتح نموذج الموظف'),
+            ),
+          ),
         ),
       ),
     );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('فتح نموذج الموظف'));
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextFormField).at(1), 'تجربة تتبع شاشة الموظف');

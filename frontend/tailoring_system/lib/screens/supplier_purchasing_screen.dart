@@ -6,7 +6,9 @@ import '../core/ui_palette.dart';
 import '../repositories/supplier_repository.dart';
 
 class SupplierPurchasingScreen extends StatefulWidget {
-  const SupplierPurchasingScreen({super.key});
+  const SupplierPurchasingScreen({this.repository, super.key});
+
+  final SupplierRepository? repository;
 
   @override
   State<SupplierPurchasingScreen> createState() => _SupplierPurchasingScreenState();
@@ -18,10 +20,10 @@ class _SupplierPurchasingScreenState extends State<SupplierPurchasingScreen>
   final _storage = const FlutterSecureStorage();
 
   late final TabController _tabController;
+  late final SupplierRepository _repository;
   bool _isDarkMode = false;
   bool _loading = true;
   String? _loadError;
-  final SupplierRepository _repository = SupplierRepository();
 
   List<_SupplierRecord> _suppliers = const [];
   List<_InvoiceRecord> _invoices = const [];
@@ -35,6 +37,7 @@ class _SupplierPurchasingScreenState extends State<SupplierPurchasingScreen>
   void initState() {
     super.initState();
     _tabController = TabController(length: 4, vsync: this);
+    _repository = widget.repository ?? SupplierRepository();
     _loadData();
     _loadThemePreference();
   }

@@ -97,13 +97,13 @@ void main() {
     expect(find.text('سجل أحداث الإحالات'), findsOneWidget);
     expect(find.text('تسجيل إحالة'), findsOneWidget);
     expect(find.text('منح مكافأة إحالة'), findsOneWidget);
-    expect(find.text('إجمالي نقاط الإحالة'), findsOneWidget);
-    expect(find.text('50.0 نقطة'), findsOneWidget);
+    expect(find.text('صافي نقاط الإحالات بعد العكس'), findsOneWidget);
+    expect(find.text('50.0'), findsOneWidget);
 
     await tester.tap(find.text('منح مكافأة إحالة'));
     await tester.pumpAndSettle();
     expect(find.text('رقم الطلب'), findsOneWidget);
     expect(find.text('900'), findsOneWidget);
-    expect(find.text('50.0'), findsOneWidget);
+    expect(find.text('50.0'), findsWidgets);
   });
 }

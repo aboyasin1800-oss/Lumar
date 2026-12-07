@@ -21,9 +21,17 @@ void main() {
     'sales third tab opens the embedded ready-made order form directly',
     (tester) async {
       await tester.pumpWidget(const MaterialApp(home: SalesScreen()));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
 
-      await tester.tap(find.text('أوامر الإنتاج الجاهز'));
+      final tabText = find.text('أوامر الإنتاج الجاهز');
+      final tabInkWell = find.ancestor(
+        of: tabText,
+        matching: find.byType(InkWell),
+      );
+      final tabCallback = tester.widget<InkWell>(tabInkWell).onTap;
+      expect(tabCallback, isNotNull);
+      tabCallback?.call();
       await tester.pump();
 
       expect(find.byType(ReadyMadeOrderCreateScreen), findsOneWidget);

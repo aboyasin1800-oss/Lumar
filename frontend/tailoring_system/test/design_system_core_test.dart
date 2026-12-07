@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:tailoring_system/core/theme/app_breakpoints.dart';
 import 'package:tailoring_system/core/theme/app_dimensions.dart';
 import 'package:tailoring_system/core/theme/app_icons.dart';
@@ -9,6 +10,9 @@ import 'package:tailoring_system/core/theme/app_typography.dart';
 import 'package:tailoring_system/core/ui_palette.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  GoogleFonts.config.allowRuntimeFetching = false;
+
   group('design system core', () {
     test('theme builds correctly for light and dark modes', () {
       final lightTheme = AppTheme.light();

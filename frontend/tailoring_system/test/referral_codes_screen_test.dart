@@ -78,7 +78,7 @@ void main() {
     await tester.tap(find.text('REF-50'));
     await tester.pumpAndSettle();
     expect(find.text('مرات الاستخدام'), findsOneWidget);
-    expect(find.text('إجمالي نقاط المكافآت'), findsOneWidget);
+    expect(find.text('إجمالي نقاط المكافآت الممنوحة'), findsOneWidget);
     expect(find.text('25.0'), findsOneWidget);
     expect(find.text('50.0'), findsOneWidget);
   });

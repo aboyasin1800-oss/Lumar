@@ -8,6 +8,17 @@ import '../core/theme/app_theme.dart';
 import '../core/theme/app_typography.dart';
 import '../core/ui_palette.dart';
 
+String _factoryStageLabel(String value) {
+  switch (value.trim().toLowerCase()) {
+    case 'cutting':
+      return 'قص';
+    case 'sewing':
+      return 'خياطة';
+    default:
+      return value.trim().isEmpty ? '—' : value.trim();
+  }
+}
+
 class FactoryMonitorScreen extends StatefulWidget {
   const FactoryMonitorScreen({
     super.key,
@@ -456,12 +467,17 @@ class _StatusColumnState extends State<_StatusColumn> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Text(
-                  widget.title,
-                  style: AppTypography.title.copyWith(
-                    color: widget.accent,
-                    fontSize: 23,
-                    letterSpacing: 0.8,
+                Flexible(
+                  child: Text(
+                    widget.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: AppTypography.title.copyWith(
+                      color: widget.accent,
+                      fontSize: 23,
+                      letterSpacing: 0,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -553,7 +569,12 @@ class _OrderCard extends StatelessWidget {
     final completedPieces = _value('completedPieces', fallback: '0');
     final incompletePieces = _value('incompletePieces', fallback: '0');
     final delayPiece = _value('delayedPieceCode', fallback: '—');
-    final delayStage = _value('delayedCurrentStage', fallback: '—');
+    final delayStage = _factoryStageLabel(
+      _value('delayedCurrentStage', fallback: '—'),
+    );
+    final nextStage = _factoryStageLabel(
+      _value('delayedNextStage', fallback: '—'),
+    );
     final lastEmployee = _value('lastEmployeeCode', fallback: '—');
     final lastUpdated = _formatDate(order['lastUpdatedAt']);
     final progress = (order['progressPercent'] as num?)?.toInt() ?? 0;
@@ -642,14 +663,52 @@ class _OrderCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 6),
-          Text(
-            'القطعة: $delayPiece • المرحلة: $delayStage',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: AppTypography.caption.copyWith(
-              color: Colors.white.withValues(alpha: 0.72),
-              fontSize: 9,
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'القطعة: $delayPiece',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.caption.copyWith(
+                    color: Colors.white.withValues(alpha: 0.72),
+                    fontSize: 9,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                delayStage,
+                style: AppTypography.caption.copyWith(
+                  color: Colors.white.withValues(alpha: 0.72),
+                  fontSize: 9,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 4,
+            runSpacing: 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                'المرحلة التالية:',
+                style: AppTypography.caption.copyWith(
+                  color: Colors.white.withValues(alpha: 0.72),
+                  fontSize: 9,
+                ),
+              ),
+              Text(
+                nextStage,
+                style: AppTypography.caption.copyWith(
+                  color: Colors.white,
+                  fontSize: 9,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 4),
           Text(

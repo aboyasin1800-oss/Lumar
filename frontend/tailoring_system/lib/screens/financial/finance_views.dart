@@ -2381,8 +2381,12 @@ class _EnterpriseExpensesTabState extends State<_EnterpriseExpensesTab> {
   }
 
   Future<void> _showAddDialog() async {
-    final lines = <_EnterpriseExpenseDraftLine>[_EnterpriseExpenseDraftLine()];
+    final lines = <EnterpriseExpenseDraftLine>[EnterpriseExpenseDraftLine()];
     var submitting = false;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (lines.isNotEmpty) lines.first.amountFocus.requestFocus();
+    });
 
     final saved = await showDialog<bool>(
       context: context,
@@ -2403,66 +2407,107 @@ class _EnterpriseExpensesTabState extends State<_EnterpriseExpensesTab> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     for (var i = 0; i < lines.length; i++)
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(children: [
-                            Row(children: [
-                              Expanded(child: Text('السطر ${i + 1}')),
-                              IconButton(
-                                tooltip: 'حذف السطر',
-                                onPressed: submitting || lines.length == 1
-                                    ? null
-                                    : () =>
-                                        setDialogState(() => lines.removeAt(i)),
-                                icon: const Icon(Icons.delete_outline),
-                              ),
-                            ]),
-                            TextField(
-                                controller: lines[i].details,
-                                enabled: !submitting,
-                                decoration: const InputDecoration(
-                                    labelText: 'تفاصيل المصروف')),
-                            const SizedBox(height: 8),
-                            TextField(
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SizedBox(
+                              width: 150,
+                              child: TextField(
+                                key: ValueKey('enterprise-expense-amount-$i'),
                                 controller: lines[i].amount,
+                                focusNode: lines[i].amountFocus,
                                 enabled: !submitting,
+                                autofocus: i == 0,
                                 keyboardType:
                                     const TextInputType.numberWithOptions(
-                                        decimal: true),
+                                  decimal: true,
+                                ),
+                                textInputAction: TextInputAction.next,
+                                onSubmitted: (_) {
+                                  final amount = double.tryParse(
+                                        lines[i].amount.text.trim(),
+                                      ) ??
+                                      0;
+                                  if (amount <= 0) {
+                                    ScaffoldMessenger.of(dialogContext)
+                                        .showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                            'يجب أن يكون المبلغ أكبر من صفر.'),
+                                      ),
+                                    );
+                                    return;
+                                  }
+                                  lines[i].detailsFocus.requestFocus();
+                                },
+                                onChanged: (_) => setDialogState(() {}),
                                 decoration: const InputDecoration(
-                                    labelText: 'المبلغ', suffixText: 'YER')),
-                            const SizedBox(height: 8),
-                            TextField(
-                                controller: lines[i].notes,
-                                enabled: !submitting,
-                                decoration: const InputDecoration(
-                                    labelText: 'ملاحظة اختيارية')),
-                            const SizedBox(height: 8),
-                            TextButton.icon(
-                              onPressed: submitting
-                                  ? null
-                                  : () async {
-                                      final picked = await showDatePicker(
-                                          context: context,
-                                          initialDate: lines[i].expenseDate,
-                                          firstDate: DateTime(2020),
-                                          lastDate: DateTime(2100));
-                                      if (picked != null)
-                                        setDialogState(() =>
-                                            lines[i].expenseDate = picked);
-                                    },
-                              icon: const Icon(Icons.calendar_today_outlined),
-                              label: Text(_date.format(lines[i].expenseDate)),
+                                  labelText: 'المبلغ',
+                                  suffixText: 'YER',
+                                ),
+                              ),
                             ),
-                          ]),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: TextField(
+                                key: ValueKey('enterprise-expense-details-$i'),
+                                controller: lines[i].details,
+                                focusNode: lines[i].detailsFocus,
+                                enabled: !submitting,
+                                textInputAction: TextInputAction.done,
+                                onSubmitted: (_) {
+                                  if (lines[i].details.text.trim().isEmpty) {
+                                    ScaffoldMessenger.of(dialogContext)
+                                        .showSnackBar(
+                                      const SnackBar(
+                                        content: Text('تفاصيل المصروف مطلوبة.'),
+                                      ),
+                                    );
+                                    return;
+                                  }
+                                  setDialogState(() {
+                                    lines.add(EnterpriseExpenseDraftLine());
+                                  });
+                                  lines.last.amountFocus.requestFocus();
+                                },
+                                decoration: const InputDecoration(
+                                  labelText: 'التفاصيل',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            IconButton(
+                              tooltip: 'حذف السطر',
+                              onPressed: submitting || lines.length == 1
+                                  ? null
+                                  : () {
+                                      final removed = lines.removeAt(i);
+                                      removed.dispose();
+                                      setDialogState(() {});
+                                      if (lines.isNotEmpty) {
+                                        lines[i < lines.length
+                                                ? i
+                                                : lines.length - 1]
+                                            .amountFocus
+                                            .requestFocus();
+                                      }
+                                    },
+                              icon: const Icon(Icons.delete_outline),
+                            ),
+                          ],
                         ),
                       ),
                     TextButton.icon(
                         onPressed: submitting
                             ? null
-                            : () => setDialogState(
-                                () => lines.add(_EnterpriseExpenseDraftLine())),
+                            : () {
+                                setDialogState(() {
+                                  lines.add(EnterpriseExpenseDraftLine());
+                                });
+                                lines.last.amountFocus.requestFocus();
+                              },
                         icon: const Icon(Icons.add),
                         label: const Text('إضافة سطر')),
                     const Divider(),
@@ -2486,6 +2531,10 @@ class _EnterpriseExpensesTabState extends State<_EnterpriseExpensesTab> {
                     : () async {
                         final parsed = <EnterpriseExpenseLine>[];
                         for (final line in lines) {
+                          final amountText = line.amount.text.trim();
+                          final detailsText = line.details.text.trim();
+                          if (amountText.isEmpty && detailsText.isEmpty)
+                            continue;
                           final amount =
                               double.tryParse(line.amount.text.trim()) ?? 0;
                           final details = line.details.text.trim();
@@ -2945,16 +2994,21 @@ class _EmployeeExpenseShortcutTabState
       ]);
 }
 
-class _EnterpriseExpenseDraftLine {
+@visibleForTesting
+class EnterpriseExpenseDraftLine {
   final amount = TextEditingController();
   final details = TextEditingController();
   final notes = TextEditingController();
+  final amountFocus = FocusNode();
+  final detailsFocus = FocusNode();
   DateTime expenseDate = DateTime.now();
 
   void dispose() {
     amount.dispose();
     details.dispose();
     notes.dispose();
+    amountFocus.dispose();
+    detailsFocus.dispose();
   }
 }
 

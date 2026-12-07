@@ -294,7 +294,9 @@ class _CustomerPageState extends State<CustomerPage> {
     final isLight = Theme.of(context).brightness == Brightness.light;
     return ColoredBox(
       color: isLight ? const Color(0xFFF4F7FA) : Theme.of(context).scaffoldBackgroundColor,
-      child: Column(children: [
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(children: [
         Row(children: [
           Expanded(
               child: TextField(
@@ -435,6 +437,7 @@ class _CustomerPageState extends State<CustomerPage> {
                   );
                 }))
       ]),
+      ),
     );
   }
 }

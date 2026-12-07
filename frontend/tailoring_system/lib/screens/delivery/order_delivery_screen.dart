@@ -72,6 +72,7 @@ class _OrderDeliveryScreenState extends State<OrderDeliveryScreen> {
   void initState() {
     super.initState();
     _future = _repository.getDetails(widget.orderId);
+    _loadCashAccountSelection();
   }
 
   @override
@@ -96,6 +97,7 @@ class _OrderDeliveryScreenState extends State<OrderDeliveryScreen> {
       _invoicePrintSucceededForSession = false;
       _future = _repository.getDetails(widget.orderId);
     });
+    _loadCashAccountSelection();
   }
 
   void _seedFields(OrderDetails order) {
@@ -168,13 +170,38 @@ class _OrderDeliveryScreenState extends State<OrderDeliveryScreen> {
     }
   }
 
+  Future<void> _loadCashAccountSelection() async {
+    try {
+      final CashAccount? selected;
+      if (widget.cashAccountsFuture != null) {
+        final accounts = await widget.cashAccountsFuture!;
+        final matches = accounts.where(
+          (account) => account.isActive && account.isReceiptEnabled,
+        );
+        selected = matches.isEmpty ? null : matches.first;
+      } else {
+        selected = await FinanceRepository().resolveGeneralCashAccount(
+          requireReceiptEnabled: true,
+        );
+      }
+      if (!mounted) return;
+      setState(() {
+        _cashAccountId = selected?.id;
+        _cashAccountAvailability = selected == null
+            ? CashAccountAvailability.unavailable
+            : CashAccountAvailability.ready;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _cashAccountId = null;
+        _cashAccountAvailability = CashAccountAvailability.failed;
+      });
+    }
+  }
+
   Future<void> _resolveDefaultCashAccount() async {
-    final generalCashAccount =
-        await FinanceRepository().resolveGeneralCashAccount(
-      requireReceiptEnabled: true,
-    );
-    if (!mounted || generalCashAccount == null) return;
-    setState(() => _cashAccountId = generalCashAccount.id);
+    await _loadCashAccountSelection();
   }
 
   Future<_DeliverySettlementRequest?> _showDeliverySettlementDialog(

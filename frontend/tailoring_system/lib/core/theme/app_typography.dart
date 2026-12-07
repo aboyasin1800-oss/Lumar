@@ -21,7 +21,7 @@ class AppTypography {
         fontFamily: 'Tahoma',
         fontFamilyFallback: arabicFallback,
       ),
-    );
+    ).copyWith(fontFamilyFallback: arabicFallback);
   }
 
   static TextStyle get display =>

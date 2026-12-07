@@ -14,19 +14,20 @@ void main() {
     final client = MockClient((request) async {
       switch (request.url.path) {
         case '/api/vip-levels/customers':
-          return http.Response(
-            jsonEncode([
+          return http.Response.bytes(
+            utf8.encode(jsonEncode([
               _customerJson(1, 'مسعد مسعد', 'GOLD', 'ذهبي', 3, 100, 4),
               _customerJson(2, 'سعدون مسعد', 'SILVER', 'فضي', 2, 90, 2),
               _customerJson(3, 'عميل برونزي', 'BRONZE', 'برونزي', 1, 0, 0),
-            ]),
+            ])),
             200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
           );
         case '/api/vip-levels/criteria':
           return http.Response('[]', 200);
         case '/api/vip-levels/customers/1/evaluation':
-          return http.Response(
-            jsonEncode({
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({
               'customerId': 1,
               'customerCode': 'C-1',
               'customerName': 'مسعد مسعد',
@@ -49,8 +50,9 @@ void main() {
               'reason': 'اختبار قائمة VIP',
               'evaluatedAtUtc': '2026-09-20T00:00:00Z',
               'changed': true,
-            }),
+            })),
             200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
           );
         default:
           return http.Response('{}', 404);
@@ -70,7 +72,14 @@ void main() {
     expect(find.text('سعدون مسعد'), findsOneWidget);
     expect(find.text('عميل برونزي'), findsOneWidget);
 
-    await tester.tap(find.text('ذهبي').last);
+    final segmentedFilterFinder = find.byWidgetPredicate(
+      (widget) => widget is SegmentedButton,
+    );
+    final segmentedFilter = tester.getRect(segmentedFilterFinder);
+    await tester.tapAt(Offset(
+      segmentedFilter.left + segmentedFilter.width * 2.5 / 5,
+      segmentedFilter.top + segmentedFilter.height / 2,
+    ));
     await tester.pumpAndSettle();
 
     expect(find.text('مسعد مسعد'), findsOneWidget);

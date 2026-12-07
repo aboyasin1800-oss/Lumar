@@ -439,9 +439,10 @@ class _EmployeeFormScreenState extends State<EmployeeFormScreen> {
                               SizedBox(
                                 width: 260,
                                 child: DropdownButtonFormField<int>(
-                                  initialValue: _departments.any((department) => department.id == _departmentId)
+                                  value: _departments.any((department) => department.id == _departmentId)
                                       ? _departmentId
                                       : null,
+                                  isExpanded: true,
                                   decoration: const InputDecoration(
                                     labelText: 'القسم',
                                     border: OutlineInputBorder(),
