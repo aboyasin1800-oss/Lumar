@@ -93,13 +93,13 @@ class TailoringOrderDocumentsPrinting {
     final stopwatch = Stopwatch()..start();
     final data = await load(orderId);
     debugPrint(
-      '[PrintTiming] receipt_live_load_ms=${stopwatch.elapsedMilliseconds}',
+      '[PrintTiming] LIVE_DATA_LOAD_MS=${stopwatch.elapsedMilliseconds}',
     );
     final bytes = await _buildDocument(data, finalInvoice: false);
     final result = await _execute(context, bytes, 'إيصال طلب تفصيل',
         'tailoring_receipt_${data.order.number}');
     debugPrint(
-        '[PrintTiming] receipt_total_ms=${stopwatch.elapsedMilliseconds}');
+        '[PrintTiming] TOTAL_PRINT_MS=${stopwatch.elapsedMilliseconds}');
     return result;
   }
 
@@ -111,7 +111,7 @@ class TailoringOrderDocumentsPrinting {
       throw StateError('لا يمكن طباعة الفاتورة قبل نجاح تسليم الطلب.');
     }
     debugPrint(
-      '[PrintTiming] invoice_live_load_ms=${stopwatch.elapsedMilliseconds}',
+      '[PrintTiming] LIVE_DATA_LOAD_MS=${stopwatch.elapsedMilliseconds}',
     );
     final bytes = await _buildDocument(data, finalInvoice: true);
     final result = await _execute(
@@ -120,17 +120,25 @@ class TailoringOrderDocumentsPrinting {
         'الفاتورة النهائية لطلب تفصيل',
         'tailoring_invoice_${data.order.number}');
     debugPrint(
-        '[PrintTiming] invoice_total_ms=${stopwatch.elapsedMilliseconds}');
+        '[PrintTiming] TOTAL_PRINT_MS=${stopwatch.elapsedMilliseconds}');
     return result;
   }
 
   static Future<Uint8List> _buildDocument(TailoringOrderPrintData data,
       {required bool finalInvoice}) async {
     final stopwatch = Stopwatch()..start();
+    final fontStopwatch = Stopwatch()..start();
     final font = await DocumentPrintSupport.loadArabicFont();
+    debugPrint(
+      '[PrintTiming] FONT_RESOLVE_MS=${fontStopwatch.elapsedMilliseconds}',
+    );
+    final settingsStopwatch = Stopwatch()..start();
     final header = await DocumentPrintSupport.loadHeaderSettings(
       const String.fromEnvironment('LUMAR_API_URL',
           defaultValue: 'http://127.0.0.1:5093'),
+    );
+    debugPrint(
+      '[PrintTiming] PRINT_SETTINGS_RESOLVE_MS=${settingsStopwatch.elapsedMilliseconds}',
     );
     final bytes = await renderPdf(
       data,
@@ -139,7 +147,7 @@ class TailoringOrderDocumentsPrinting {
       header: header,
     );
     debugPrint(
-      '[PrintTiming] document_build_ms=${stopwatch.elapsedMilliseconds} bytes=${bytes.length}',
+      '[PrintTiming] PDF_BUILD_MS=${stopwatch.elapsedMilliseconds} bytes=${bytes.length}',
     );
     return bytes;
   }
@@ -151,6 +159,7 @@ class TailoringOrderDocumentsPrinting {
     required pw.Font font,
     required DocumentPrintHeader header,
   }) async {
+    final pdfBuildStopwatch = Stopwatch()..start();
     final pdf = pw.Document();
     final dateFormat = DateFormat('yyyy/MM/dd');
     final headerWidget = await DocumentPrintSupport.buildHeader(
@@ -158,19 +167,13 @@ class TailoringOrderDocumentsPrinting {
       font,
       pageFormat: DocumentPrintSupport.tailoringDocumentPortrait,
     );
-    final terms = finalInvoice
-        ? const [
-            'المبالغ المثبتة في الفاتورة النهائية لا تُخفض أو تُعدل إلا في حال ثبت خطأ  .',
-            'لا يمكن تغيير القطعة بعد اكتمال تجهيزها وتسليمها، وأي طلب لإعادة التنفيذ أو الاستبدال يكون على حساب العميل.',
-            'أي تغيير سبق تنفيذه بعد بدء القص أو الخياطة تُضاف تكلفته إلى الطلب وفق تكلفة القماش والعمل المنفذ.',
-          ]
-        : const [
-            'يرجى التأكد من اختيار القماش قبل بدء القص والخياطة؛ وأي تغيير بعد بدء التنفيذ يتحمل العميل تكلفة القماش والعمل المنفذ.',
-            'المبالغ المثبتة في الإيصال لا تُخفض بعد اعتماد الطلب إلا في حال خدث خطأ حسابي مثبت.',
-            'يرجى استلام الطلب خلال مدة لا تتجاوز شهرين من تاريخ الجاهزية؛ ولا تتحمل المؤسسة مسؤولية الطلبات المتروكة بعد هذه المدة.',
-            'لا يمكن تغيير القطعة بعد اكتمال تجهيزها، وأي طلب لاستبدالها أو إعادة تنفيذها يكون على حساب العميل.',
-            'تابع حالة طلبك من تطبيق LUMAR Mobile (لومار موبايل)، وستصلك رسالة عند جاهزية الطلب للاستلام لومار سعداء بخدمتكم تقبلو خالص تحياتنا شكرى لختياركم لومار.',
-          ];
+    final termsText =
+        (finalInvoice ? header.invoiceTerms : header.receiptTerms).trim();
+    final termsLines = termsText
+        .split(RegExp(r'\r?\n'))
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
 
     pw.Text detail(String text, {double size = 10}) => pw.Text(
           text,
@@ -253,31 +256,47 @@ class TailoringOrderDocumentsPrinting {
             ],
           ),
         );
-    final termsBox = pw.Container(
-      decoration:
-          pw.BoxDecoration(border: pw.Border.all(color: PdfColors.grey400)),
-      padding: pw.EdgeInsets.all(finalInvoice ? 5 : 7),
-      child: pw.Column(
-        crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-        children: [
-          pw.Text(
-              finalInvoice
-                  ? 'شروط الفاتورة'
-                  : ' عزيزي العميل تنبه لهذه الشروط ',
-              textAlign: pw.TextAlign.right,
-              style: pw.TextStyle(
-                  font: font, fontSize: 11, fontWeight: pw.FontWeight.bold)),
-          pw.SizedBox(height: finalInvoice ? 3 : 4),
-          for (var index = 0; index < terms.length; index++)
-            pw.Padding(
-              padding: pw.EdgeInsets.only(bottom: finalInvoice ? 2 : 3),
-              child: pw.Text('${index + 1}. ${terms[index]}',
-                  textAlign: pw.TextAlign.right,
-                  textDirection: pw.TextDirection.rtl,
-                  style: pw.TextStyle(font: font, fontSize: 8.5)),
-            ),
-        ],
-      ),
+    pw.Widget? termsBox;
+    if (termsLines.isNotEmpty) {
+      termsBox = pw.Container(
+        decoration:
+            pw.BoxDecoration(border: pw.Border.all(color: PdfColors.grey400)),
+        padding: pw.EdgeInsets.all(finalInvoice ? 5 : 7),
+        child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+          children: [
+            pw.Text(
+                finalInvoice
+                    ? ' عميلنا العزيز'
+                    : ' عميلنا العزيز  ',
+                textAlign: pw.TextAlign.right,
+                style: pw.TextStyle(
+                    font: font, fontSize: 11, fontWeight: pw.FontWeight.bold)),
+            pw.SizedBox(height: finalInvoice ? 3 : 4),
+            for (final term in termsLines)
+              pw.Padding(
+                padding: pw.EdgeInsets.only(bottom: finalInvoice ? 2 : 3),
+                child: pw.Text(term,
+                    textAlign: pw.TextAlign.right,
+                    textDirection: pw.TextDirection.rtl,
+                    style: pw.TextStyle(font: font, fontSize: 8.5)),
+              ),
+          ],
+        ),
+      );
+    }
+
+    final summaryTable = pw.Table(
+      defaultColumnWidth: const pw.FlexColumnWidth(),
+      border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.5),
+      children: [
+        pw.TableRow(children: [
+          amountCell('المتبقي', data.order.remainingAmount),
+          amountCell('المدفوع', data.order.paidAmount),
+          amountCell('الخصم', data.order.discountAmount),
+          amountCell('القيمة الإجمالية', data.order.totalAmount),
+        ]),
+      ],
     );
 
     pdf.addPage(
@@ -294,53 +313,47 @@ class TailoringOrderDocumentsPrinting {
                 pw.SizedBox(height: 6),
                 title,
                 pw.SizedBox(height: 6),
-                pw.Row(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
-                  children: [
-                    pw.Expanded(
-                      child: pw.Column(
-                        crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-                        children: [
-                          orderNumber,
-                          detail('حالة الطلب: تم التسليم', size: 11),
-                          orderDate,
-                          totalPieces,
-                        ],
+                pw.Directionality(
+                  textDirection: pw.TextDirection.rtl,
+                  child: pw.Row(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Expanded(
+                        child: pw.Padding(
+                          padding: const pw.EdgeInsets.only(right: 2),
+                          child: pw.Column(
+                            crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+                            children: [
+                              ...customerDetails,
+                              if (data.order.revenueRecognizedAt != null)
+                                detail(
+                                    'تاريخ التسليم: ${dateFormat.format(data.order.revenueRecognizedAt!)}'),
+                            ],
+                          ),
+                        ),
                       ),
-                    ),
-                    pw.SizedBox(width: 14),
-                    pw.Expanded(
-                      child: pw.Column(
-                        crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-                        children: [
-                          ...customerDetails,
-                          pickupDate,
-                          if (data.order.revenueRecognizedAt != null)
-                            detail(
-                                'تاريخ التسليم: ${dateFormat.format(data.order.revenueRecognizedAt!)}'),
-                        ],
+                      pw.SizedBox(width: 14),
+                      pw.Expanded(
+                        child: pw.Column(
+                          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+                          children: [
+                            orderNumber,
+                            detail('حالة الطلب: تم التسليم', size: 11),
+                            orderDate,
+                            pickupDate,
+                            totalPieces,
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
                 pw.SizedBox(height: 6),
                 itemsTable,
                 pw.SizedBox(height: 6),
-                pw.Table(
-                  defaultColumnWidth: const pw.FlexColumnWidth(),
-                  border:
-                      pw.TableBorder.all(color: PdfColors.grey400, width: 0.5),
-                  children: [
-                    pw.TableRow(children: [
-                      amountCell('المتبقي', data.order.remainingAmount),
-                      amountCell('المدفوع', data.order.paidAmount),
-                      amountCell('الخصم', data.order.discountAmount),
-                      amountCell('القيمة الإجمالية', data.order.totalAmount),
-                    ]),
-                  ],
-                ),
+                summaryTable,
                 pw.SizedBox(height: 8),
-                termsBox,
+                if (termsBox != null) termsBox,
               ]
             : [
                 pw.Directionality(
@@ -352,24 +365,42 @@ class TailoringOrderDocumentsPrinting {
                       title,
                       orderNumber,
                       pw.SizedBox(height: 6),
-                      ...customerDetails,
-                      pw.SizedBox(height: 6),
-                      orderDate,
-                      pickupDate,
-                      totalPieces,
+                      pw.Directionality(
+                        textDirection: pw.TextDirection.rtl,
+                        child: pw.Row(
+                          crossAxisAlignment: pw.CrossAxisAlignment.start,
+                          children: [
+                            pw.Expanded(
+                              child: pw.Padding(
+                                padding: const pw.EdgeInsets.only(right: 2),
+                                child: pw.Column(
+                                  crossAxisAlignment:
+                                      pw.CrossAxisAlignment.stretch,
+                                  children: customerDetails,
+                                ),
+                              ),
+                            ),
+                            pw.SizedBox(width: 14),
+                            pw.Expanded(
+                              child: pw.Column(
+                                crossAxisAlignment:
+                                    pw.CrossAxisAlignment.stretch,
+                                children: [
+                                  orderDate,
+                                  pickupDate,
+                                  totalPieces,
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                       pw.SizedBox(height: 8),
                       itemsTable,
                       pw.SizedBox(height: 8),
-                      detail(
-                          'القيمة الإجمالية: ${money.format(data.order.totalAmount)}'),
-                      detail(
-                          'الخصم: ${money.format(data.order.discountAmount)}'),
-                      detail(
-                          'المدفوع مقدمًا: ${money.format(data.order.paidAmount)}'),
-                      detail(
-                          'المتبقي: ${money.format(data.order.remainingAmount)}'),
+                      summaryTable,
                       pw.SizedBox(height: 10),
-                      termsBox,
+                      if (termsBox != null) termsBox,
                     ],
                   ),
                 ),
@@ -377,15 +408,26 @@ class TailoringOrderDocumentsPrinting {
       ),
     );
 
-    return pdf.save();
+    final saveStopwatch = Stopwatch()..start();
+    final bytes = await pdf.save();
+    debugPrint(
+      '[PrintTiming] PDF_SAVE_TO_BYTES_MS=${saveStopwatch.elapsedMilliseconds}',
+    );
+    debugPrint(
+      '[PrintTiming] PDF_BUILD_MS=${pdfBuildStopwatch.elapsedMilliseconds}',
+    );
+    return bytes;
   }
 
   static Future<bool> _execute(BuildContext context, Uint8List bytes,
       String title, String baseName) async {
     final stopwatch = Stopwatch()..start();
+    debugPrint(
+      '[PrintTiming] TIME_BEFORE_LAYOUTPDF_MS=${stopwatch.elapsedMilliseconds}',
+    );
     await Printing.layoutPdf(onLayout: (_) => bytes);
     debugPrint(
-      '[PrintTiming] layout_ms=${stopwatch.elapsedMilliseconds}',
+      '[PrintTiming] LAYOUTPDF_RETURN_MS=${stopwatch.elapsedMilliseconds}',
     );
     return true;
   }

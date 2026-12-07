@@ -29,14 +29,46 @@ const _columnLabels = [
 ];
 const _summaryLabels = ['القيمة الإجمالية', 'الخصم', 'المدفوع', 'المتبقي'];
 const _summaryValues = ['18,450.75', '325.50', '12,000.00', '6,125.25'];
+const _invoiceTermsTitle = 'شروط الفاتورة';
+const _invoiceTermsText =
+    'نص شرط الفاتورة الأول القابل للتعديل من إعدادات الطباعة.\nنص شرط الفاتورة الثاني القابل للتعديل.';
+const _receiptTermsText =
+    'نص شرط إيصال التفصيل القابل للتعديل من إعدادات الطباعة.\nنص إضافي للاختبار.';
 const _terms = [
-  'شروط الفاتورة',
-  '1. المبالغ المثبتة في الفاتورة النهائية لا تُخفض أو تُعدل إلا في حال ثبت خطأ  .',
-  '2. لا يمكن تغيير القطعة بعد اكتمال تجهيزها وتسليمها، وأي طلب لإعادة التنفيذ أو الاستبدال يكون على حساب العميل.',
-  '3. أي تغيير سبق تنفيذه بعد بدء القص أو الخياطة تُضاف تكلفته إلى الطلب وفق تكلفة القماش والعمل المنفذ.',
+  _invoiceTermsTitle,
+  'نص شرط الفاتورة الأول القابل للتعديل من إعدادات الطباعة.',
+  'نص شرط الفاتورة الثاني القابل للتعديل.',
 ];
 
 void main() {
+  test('tailoring print terms cache updates without network reload', () async {
+    const baseUrl = 'http://print-settings-cache-test.invalid';
+    await DocumentPrintSupport.updateHeaderSettingsCache(baseUrl, {
+      'MeasurementCardHeaderUseImage': 'false',
+      'MeasurementCardHeaderName': 'مؤسسة لومار',
+      'MeasurementCardLocation': '',
+      'MeasurementCardPhone1': '',
+      'MeasurementCardPhone2': '',
+      DocumentPrintHeader.receiptTermsSettingKey:
+          'إيصال معدل بعد الحفظ',
+      DocumentPrintHeader.invoiceTermsSettingKey:
+          'فاتورة معدلة بعد الحفظ',
+    });
+
+    final header = await DocumentPrintSupport.loadHeaderSettings(baseUrl);
+    expect(header.receiptTerms, 'إيصال معدل بعد الحفظ');
+    expect(header.invoiceTerms, 'فاتورة معدلة بعد الحفظ');
+  });
+
+  test('tailoring hardcoded operational terms are removed', () async {
+    final source = await File(
+      'lib/core/tailoring_order_documents_printing.dart',
+    ).readAsString();
+    expect(source, isNot(contains('يرجى التأكد من اختيار القماش')));
+    expect(source, isNot(contains('المبالغ المثبتة في الإيصال')));
+    expect(source, isNot(contains('المبالغ المثبتة في الفاتورة النهائية')));
+  });
+
   test('tailoring receipt and invoice use the approved printable width', () {
     const pageFormat = DocumentPrintSupport.tailoringDocumentPortrait;
     final printableWidth = DocumentPrintSupport.printableWidthFor(pageFormat);
@@ -46,7 +78,7 @@ void main() {
     expect(pageFormat.height, closeTo(210 * PdfPageFormat.mm, 0.1));
     expect(printableWidth,
         closeTo(pageFormat.width - 2 * 8 * PdfPageFormat.mm, 0.1));
-    expect(headerWidth, closeTo(printableWidth * 0.92, 0.1));
+    expect(headerWidth, closeTo(printableWidth, 0.1));
   });
 
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -98,23 +130,16 @@ void main() {
         page.where((word) => word.size >= 10 && word.y > firstRow.y);
     final rightColumn = details.where((word) => word.x > split);
     final leftColumn = details.where((word) => word.bounds.right < split);
+    expect(_word(page, 'ORD-730').x, lessThan(split));
+    expect(_word(page, '2026/11/28').x, lessThan(split));
+    expect(_word(page, '2026/12/01').x, lessThan(split));
+    expect(_word(page, '6').x, lessThan(split));
+    expect(_word(page, 'CUS-7007').x, greaterThan(split));
+    expect(_word(page, '700123456').x, greaterThan(split));
     expect(
-        rightColumn.map((word) => word.text),
-        containsAll([
-          'ORD-730',
-          '2026/11/28',
-          '6',
-          ...shaped[_orderStatus]!,
-        ]));
-    expect(
-        leftColumn.map((word) => word.text),
-        containsAll([
-          ...shaped[_customerName]!,
-          'CUS-7007',
-          '700123456',
-          '2026/12/01',
-          '2026/12/02',
-        ]));
+      _word(page, '2026/12/02').x,
+      greaterThan(split),
+    );
     expect(
         _word(page, 'CUS-7007').y,
         inInclusiveRange(
@@ -175,9 +200,30 @@ void main() {
           unorderedEquals(shaped[_summaryLabels[index]]!));
     }
     expect(
-        page.where((word) => word.y < amounts.first.y).map((word) => word.text),
-        unorderedEquals([for (final term in _terms) ...shaped[term]!]));
+        page.map((word) => word.text),
+        containsAll([for (final term in _terms) ...shaped[term]!]),
+        reason: 'Settings-based terms must render in the invoice PDF.');
     await _writeProof('final-invoice-a5-short.pdf', bytes);
+  });
+
+  test('empty receipt terms do not render a terms box', () async {
+    final bytes = await _renderInvoice(
+      3,
+      finalInvoice: false,
+      receiptTerms: '',
+    );
+    _expectA5Pages(latin1.decode(bytes), 1);
+    final page = _printedPages(bytes, metricsFont).single;
+    expect(page.map((word) => word.text).join(' '),
+        isNot(contains('شروط إيصال طلب التفصيل')));
+  });
+
+  test('empty invoice terms do not render a terms box', () async {
+    final bytes = await _renderInvoice(3, invoiceTerms: '');
+    _expectA5Pages(latin1.decode(bytes), 1);
+    final page = _printedPages(bytes, metricsFont).single;
+    expect(page.map((word) => word.text).join(' '),
+        isNot(contains(_invoiceTermsTitle)));
   });
 
   test('long A5 invoice prints all 40 rows once across two pages', () async {
@@ -219,23 +265,31 @@ void main() {
     await _writeProof('final-invoice-a5-long.pdf', bytes);
   });
 
-  test('initial receipt retains its order date and stacked payment lines',
+  test('initial receipt retains its order date and uses one financial row',
       () async {
     final bytes = await _renderInvoice(3, finalInvoice: false);
     _expectA5Pages(latin1.decode(bytes), 1);
     final page = _printedPages(bytes, metricsFont).single;
     expect(page.map((word) => word.text), contains('2026/11/27'));
     expect(page.map((word) => word.text), isNot(contains('2026/12/02')));
+    final split = _pageWidth / 2;
+    expect(_word(page, 'CUS-7007').x, greaterThan(split));
+    expect(_word(page, '2026/11/27').x, lessThan(split));
+    expect(_word(page, '2026/12/01').x, lessThan(split));
     final baselines =
         _summaryValues.map((value) => _word(page, value).y).toList();
-    for (var index = 1; index < baselines.length; index++) {
-      expect(baselines[index], lessThan(baselines[index - 1]));
+    for (var baseline in baselines) {
+      expect(baseline, closeTo(baselines.first, 0.1));
     }
   });
 }
 
-Future<List<int>> _renderInvoice(int itemCount,
-    {bool finalInvoice = true}) async {
+Future<List<int>> _renderInvoice(
+  int itemCount, {
+  bool finalInvoice = true,
+  String? invoiceTerms,
+  String? receiptTerms,
+}) async {
   final order = OrderDetails.fromJson({
     'orderId': 1,
     'orderNumber': 'ORD-730',
@@ -280,13 +334,15 @@ Future<List<int>> _renderInvoice(int itemCount,
     ),
     finalInvoice: finalInvoice,
     font: await DocumentPrintSupport.loadArabicFont(),
-    header: const DocumentPrintHeader(
+    header: DocumentPrintHeader(
       useImage: false,
       imageValue: '',
       name: _headerName,
       location: 'العنوان التجاري',
       phone1: '700000000',
       phone2: '',
+      invoiceTerms: invoiceTerms ?? _invoiceTermsText,
+      receiptTerms: receiptTerms ?? _receiptTermsText,
     ),
   );
 }

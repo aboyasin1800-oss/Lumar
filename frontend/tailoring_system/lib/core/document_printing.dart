@@ -17,7 +17,12 @@ class DocumentPrintHeader {
     required this.location,
     required this.phone1,
     required this.phone2,
+    this.receiptTerms = '',
+    this.invoiceTerms = '',
   });
+
+  static const receiptTermsSettingKey = 'TailoringReceiptTerms';
+  static const invoiceTermsSettingKey = 'TailoringFinalInvoiceTerms';
 
   factory DocumentPrintHeader.fromSettings(Map<String, String> entries) =>
       DocumentPrintHeader(
@@ -29,6 +34,8 @@ class DocumentPrintHeader {
         location: entries['MeasurementCardLocation']?.trim() ?? '',
         phone1: entries['MeasurementCardPhone1']?.trim() ?? '',
         phone2: entries['MeasurementCardPhone2']?.trim() ?? '',
+        receiptTerms: entries[receiptTermsSettingKey]?.trim() ?? '',
+        invoiceTerms: entries[invoiceTermsSettingKey]?.trim() ?? '',
       );
 
   final bool useImage;
@@ -37,6 +44,8 @@ class DocumentPrintHeader {
   final String location;
   final String phone1;
   final String phone2;
+  final String receiptTerms;
+  final String invoiceTerms;
 }
 
 class MeasurementCardLayoutConfig {
@@ -125,8 +134,15 @@ class DocumentPrintSupport {
       pageFormat.availableWidth;
 
   static double headerImageWidthFor(PdfPageFormat pageFormat) {
-    final isMeasurementCard = pageFormat.width == measurementCardPortrait.width;
-    return printableWidthFor(pageFormat) * (isMeasurementCard ? 0.94 : 0.92);
+    return printableWidthFor(pageFormat);
+  }
+
+  static double measurementCustomerNameSize(String name) {
+    final length = name.trim().length;
+    if (length <= 20) return 12;
+    if (length <= 32) return 10;
+    if (length <= 48) return 8.5;
+    return 7.5;
   }
 
   static String firstAvailableString(Iterable<dynamic> values) {
@@ -176,7 +192,7 @@ class DocumentPrintSupport {
       _arabicFontCache = font;
       if (kDebugMode) {
         debugPrint(
-          '[PrintTiming] font_load_ms=${stopwatch.elapsedMilliseconds}',
+          '[PrintTiming] FONT_RESOLVE_MS=${stopwatch.elapsedMilliseconds}',
         );
       }
       return font;
@@ -197,7 +213,10 @@ class DocumentPrintSupport {
       _headerSettingsCache[baseUrl] = header;
       if (kDebugMode) {
         debugPrint(
-          '[PrintTiming] settings_load_ms=${stopwatch.elapsedMilliseconds}',
+          '[PrintTiming] PRINT_SETTINGS_RESOLVE_MS=${stopwatch.elapsedMilliseconds}',
+        );
+        debugPrint(
+          '[PrintTiming] TERMS_RESOLVE_MS=${stopwatch.elapsedMilliseconds}',
         );
       }
       return header;
@@ -228,14 +247,16 @@ class DocumentPrintSupport {
       'MeasurementCardLocation',
       'MeasurementCardPhone1',
       'MeasurementCardPhone2',
+      DocumentPrintHeader.receiptTermsSettingKey,
+      DocumentPrintHeader.invoiceTermsSettingKey,
     ];
     final entries = <String, String>{};
-    for (final key in keys) {
+    await Future.wait(keys.map((key) async {
       try {
         final response = await http.get(
           Uri.parse('$baseUrl/settings/by-key/${Uri.encodeComponent(key)}'),
         );
-        if (response.statusCode < 200 || response.statusCode >= 300) continue;
+        if (response.statusCode < 200 || response.statusCode >= 300) return;
         final decoded = jsonDecode(response.body);
         if (decoded is Map<String, dynamic>) {
           entries[key] = (decoded['settingValue'] ?? '').toString();
@@ -243,7 +264,7 @@ class DocumentPrintSupport {
       } catch (_) {
         // Printing remains available with the text fallback when settings are unavailable.
       }
-    }
+    }));
 
     final header = DocumentPrintHeader.fromSettings(entries);
     _headerSettingsCache[baseUrl] = header;
@@ -413,7 +434,7 @@ class DocumentPrintSupport {
     final future = _resolveHeaderImageBytes(safe).then((bytes) {
       if (kDebugMode) {
         debugPrint(
-          '[PrintTiming] image_load_ms=${stopwatch.elapsedMilliseconds} bytes=${bytes?.length ?? 0}',
+          '[PrintTiming] HEADER_IMAGE_RESOLVE_MS=${stopwatch.elapsedMilliseconds} bytes=${bytes?.length ?? 0}',
         );
       }
       return bytes;

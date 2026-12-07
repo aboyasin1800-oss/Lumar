@@ -240,7 +240,81 @@ void main() {
     final headerWidth = DocumentPrintSupport.headerImageWidthFor(pageFormat);
     expect(printableWidth,
         closeTo(pageFormat.width - 2 * 4 * PdfPageFormat.mm, 0.1));
-    expect(headerWidth, closeTo(printableWidth * 0.94, 0.1));
+    expect(headerWidth, closeTo(printableWidth, 0.1));
+  });
+
+  test('measurement customer names use a centered bounded size for long text',
+      () {
+    expect(DocumentPrintSupport.measurementCustomerNameSize('عميل قصير'),
+        12);
+    expect(
+      DocumentPrintSupport.measurementCustomerNameSize(
+        'عبد الرحمن محمد أحمد صالح بن عبدالله المقطري الطويل',
+      ),
+      lessThan(12),
+    );
+  });
+
+  test('long customer name uses one centered full-width PDF row', () async {
+    const longName = 'عبد الرحمن محمد أحمد صالح بن عبدالله المقطري الطويل';
+    const header = DocumentPrintHeader(
+      useImage: false,
+      imageValue: '',
+      name: 'معمل ياسين',
+      location: 'صنعاء',
+      phone1: '010000000',
+      phone2: '',
+    );
+
+    final card = {
+      'orderNumber': 'ORD-4231',
+      'customerName': longName,
+      'pieceType': 'ثوب رسمي',
+      'trackingCode': 'TRK-4231',
+      'qrCode': 'https://example.test/TRK-4231',
+      'barcode': 'TRK-4231',
+      'orderDate': '2026-12-01',
+      'deliveryDate': '2026-12-06',
+      'fabricCode': 'FA0001',
+      'fabricType': 'قماش قطني',
+      'fabricColor': 'أبيض',
+      'catalogNumber': 'CAT-77',
+      'consumption': 29.5,
+      'consumptionUnit': 'بوصة',
+      'measurementSnapshot': {'الطول': 54, 'الكتف': 17},
+    };
+
+    final bytes = await renderMeasurementCardPdfForTest(
+      [card],
+      header: header,
+      bulk: false,
+    );
+    final pdf = latin1.decode(bytes);
+    expect(
+      RegExp(r'/MediaBox\s*\[\s*0\s+0\s+216\s+432\s*\]').allMatches(pdf),
+      hasLength(1),
+      reason: 'The long name must not create an extra card page.',
+    );
+
+    final source = await File('lib/screens/printing_screen.dart').readAsString();
+    final nameIndex = source.indexOf('piece.customerName');
+    final qrIndex = source.indexOf('barcode: pw.Barcode.qrCode()', nameIndex);
+    expect(nameIndex, greaterThanOrEqualTo(0));
+    expect(qrIndex, greaterThan(nameIndex));
+
+    final nameRowStart = source.lastIndexOf('pw.Container(', nameIndex);
+    final nameBlock = source.substring(nameRowStart, qrIndex);
+    expect(nameBlock, contains('width: double.infinity'));
+    expect(nameBlock, contains('pw.Alignment.center'));
+    expect(nameBlock, contains('pw.FittedBox'));
+    expect(nameBlock, contains('pw.BoxFit.scaleDown'));
+    expect(nameBlock, contains('textAlign: pw.TextAlign.center'));
+    expect(nameBlock, contains('textDirection: pw.TextDirection.rtl'));
+    expect(nameBlock, contains('softWrap: false'));
+    expect(nameBlock, contains('maxLines: 1'));
+
+    expect(source.substring(qrIndex).contains('width: 60'), isTrue);
+    expect(source.substring(qrIndex).contains('height: 60'), isTrue);
   });
 
   test('single and bulk measurement cards render only official catalog values',

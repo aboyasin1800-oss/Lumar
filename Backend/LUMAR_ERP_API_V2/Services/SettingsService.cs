@@ -242,7 +242,8 @@ public sealed class SettingsService : ISettingsService
         return r.UpdateCurrencySettingsAsync(currencyName, name, c);
     }
 
-    public Task<bool> UpdatePrintSettingsAsync(IReadOnlyDictionary<string, string> values, CancellationToken c) => r.UpdatePrintSettingsAsync(values, c);
+    public Task<bool> UpdatePrintSettingsAsync(IReadOnlyDictionary<string, string> values, CancellationToken c) =>
+        r.UpdatePrintSettingsAsync(PrintSettingsValidator.NormalizeAndValidate(values), c);
 
     public Task<GeneralCashAccountSettingDto> GetGeneralCashAccountSettingAsync(CancellationToken c) => r.GetGeneralCashAccountSettingAsync(c);
 

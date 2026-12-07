@@ -355,26 +355,18 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
   Future<void> _loadMeasurementData() async {
     if (!mounted) return;
     try {
-      final headerKeys = <String>[
-        'MeasurementCardHeaderImage',
-        'MeasurementCardHeaderUseImage',
-        'MeasurementCardHeaderName',
-        'MeasurementCardLocation',
-        'MeasurementCardPhone1',
-        'MeasurementCardPhone2'
-      ];
-      final (orders, readyOrdersResponse, headerResponses, _) = await (
+      final (
+        orders,
+        readyOrdersResponse,
+        printHeader,
+        _,
+      ) = await (
         widget.sharedOrders(),
         http
             .get(Uri.parse('${widget.baseUrl}/production/readymade-orders'),
                 headers: _authHeaders)
             .timeout(const Duration(seconds: 20)),
-        Future.wait(headerKeys.map((key) => http
-            .get(
-                Uri.parse(
-                    '${widget.baseUrl}/settings/by-key/${Uri.encodeComponent(key)}'),
-                headers: _authHeaders)
-            .timeout(const Duration(seconds: 20)))),
+        DocumentPrintSupport.loadHeaderSettings(widget.baseUrl),
         _refreshUnprintedSummary(propagate: true)
       ).wait;
       if (readyOrdersResponse.statusCode != 200)
@@ -385,30 +377,14 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
             .cast<Map<String, dynamic>>()
             .map(_OrderSummary.fromReadyMadeJson)
       ]..sort((a, b) => b.orderDate.compareTo(a.orderDate));
-      final entries = <String, String>{};
-      for (var i = 0; i < headerKeys.length; i++) {
-        final response = headerResponses[i];
-        if (response.statusCode != 404 &&
-            (response.statusCode < 200 || response.statusCode >= 300))
-          throw StateError('تعذر تحميل رأس البطاقة');
-        if (response.statusCode >= 200 && response.statusCode < 300) {
-          final decoded = jsonDecode(response.body);
-          if (decoded is Map<String, dynamic>)
-            entries[headerKeys[i]] = (decoded['settingValue'] ?? '').toString();
-        }
-      }
-      final useImage =
-          entries['MeasurementCardHeaderUseImage']?.trim().toLowerCase() ==
-              'true';
       final header = _MeasurementHeaderSettings(
-          useImage: useImage,
-          imageValue: entries['MeasurementCardHeaderImage'] ?? '',
-          name: entries['MeasurementCardHeaderName']?.trim().isNotEmpty == true
-              ? entries['MeasurementCardHeaderName']!
-              : 'LUMAR',
-          location: entries['MeasurementCardLocation'] ?? '',
-          phone1: entries['MeasurementCardPhone1'] ?? '',
-          phone2: entries['MeasurementCardPhone2'] ?? '');
+        useImage: printHeader.useImage,
+        imageValue: printHeader.imageValue,
+        name: printHeader.name,
+        location: printHeader.location,
+        phone1: printHeader.phone1,
+        phone2: printHeader.phone2,
+      );
       if (!mounted) return;
       setState(() {
         _orders = orderList;
@@ -1221,7 +1197,11 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
     setState(() => _loadingPrintAction = true);
     _PrintHistoryRecord? prepared;
     try {
+      final prepareStopwatch = Stopwatch()..start();
       prepared = await _preparePrint(piece, form);
+      debugPrint(
+        '[PrintTiming] MEASUREMENT_PREPARE_API_MS=${prepareStopwatch.elapsedMilliseconds}',
+      );
       if (!mounted) return;
       final copyNumber = prepared.copyNumber;
       await _PrintService.execute(
@@ -1262,18 +1242,17 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
   Future<void> _printSelectedPiece(_OrderPieceDetail piece) async {
     if (!mounted || _loadingPrintAction) return;
 
-    List<_PrintHistoryRecord> history;
-    try {
-      history = await _fetchPrintHistory(piece);
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذر قراءة سجل الطباعة: $error')));
-      return;
-    }
-
     _ReprintFormData? form;
     if (_isPiecePrinted(piece)) {
+      List<_PrintHistoryRecord> history;
+      try {
+        history = await _fetchPrintHistory(piece);
+      } catch (error) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('تعذر قراءة سجل الطباعة: $error')));
+        return;
+      }
       if (!await _confirmReprint(piece, history) || !mounted) return;
       try {
         form = await _showReprintForm(piece);
@@ -1307,6 +1286,7 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
   Future<void> _executeBulkPrint(_PrintTarget target, {int? orderId}) async {
     if (_loadingPrintAction || !mounted) return;
     setState(() => _loadingPrintAction = true);
+    final bulkStopwatch = Stopwatch()..start();
 
     try {
       final batchId = const Uuid().v4();
@@ -1388,6 +1368,9 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
       }
 
       await _persistPendingBulk(batchId, pages, status: 'readyForPrint');
+      debugPrint(
+        '[PrintTiming] BULK_PREPARE_API_MS=${bulkStopwatch.elapsedMilliseconds}',
+      );
 
       final bytes = await _MeasurementCardPdfGenerator.generateMany(
         pieces,
@@ -1395,7 +1378,17 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
         _header,
       );
 
+      final bulkLayoutStopwatch = Stopwatch()..start();
+      debugPrint(
+        '[PrintTiming] TIME_BEFORE_LAYOUTPDF_MS=${bulkStopwatch.elapsedMilliseconds}',
+      );
       await Printing.layoutPdf(onLayout: (_) async => bytes);
+      debugPrint(
+        '[PrintTiming] LAYOUTPDF_RETURN_MS=${bulkLayoutStopwatch.elapsedMilliseconds}',
+      );
+      debugPrint(
+        '[PrintTiming] TOTAL_PRINT_MS=${bulkStopwatch.elapsedMilliseconds}',
+      );
 
       await _persistPendingBulk(
         batchId,
@@ -2361,9 +2354,15 @@ class _PrintService {
           header,
           copyNumber: copyNumber,
         );
+        debugPrint(
+          '[PrintTiming] TIME_BEFORE_LAYOUTPDF_MS=${stopwatch.elapsedMilliseconds}',
+        );
         await Printing.layoutPdf(onLayout: (_) => bytes);
         debugPrint(
-          '[PrintTiming] measurement_card_total_ms=${stopwatch.elapsedMilliseconds}',
+          '[PrintTiming] LAYOUTPDF_RETURN_MS=${stopwatch.elapsedMilliseconds}',
+        );
+        debugPrint(
+          '[PrintTiming] TOTAL_PRINT_MS=${stopwatch.elapsedMilliseconds}',
         );
         messenger?.showSnackBar(
           const SnackBar(
@@ -2442,12 +2441,21 @@ class _MeasurementCardPdfGenerator {
       pageFormat: DocumentPrintSupport.measurementCardPortrait,
     );
 
+    final pdfBuildStopwatch = Stopwatch()..start();
     for (var index = 0; index < pieces.length; index++) {
       pdf.addPage(_buildPage(
           pieces[index], copyNumbers[index], headerWidget, arabicFont));
     }
 
-    return pdf.save();
+    final saveStopwatch = Stopwatch()..start();
+    final bytes = await pdf.save();
+    debugPrint(
+      '[PrintTiming] PDF_SAVE_TO_BYTES_MS=${saveStopwatch.elapsedMilliseconds} bytes=${bytes.length}',
+    );
+    debugPrint(
+      '[PrintTiming] PDF_BUILD_MS=${pdfBuildStopwatch.elapsedMilliseconds}',
+    );
+    return bytes;
   }
 
   static Future<Uint8List> generate(
@@ -2676,55 +2684,83 @@ class _MeasurementCardPdfGenerator {
               border: pw.Border.all(width: layout.outerBorderWidth),
             ),
             padding: pw.EdgeInsets.all(layout.sectionPadding),
-            child: pw.Row(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.stretch,
               children: [
                 pw.Container(
-                  margin: const pw.EdgeInsets.only(top: 20),
-                  width: 60,
-                  child: pw.BarcodeWidget(
-                    barcode: pw.Barcode.qrCode(),
-                    data: qrValue,
-                    width: 60,
-                    height: 60,
-                    drawText: false,
-                  ),
-                ),
-                pw.SizedBox(width: 8),
-                pw.Expanded(
-                  child: pw.Column(
-                    crossAxisAlignment: pw.CrossAxisAlignment.end,
-                    children: [
-                      pw.Text(
-                        '/  ${piece.customerName}',
-                        textAlign: pw.TextAlign.right,
+                  width: double.infinity,
+                  alignment: pw.Alignment.center,
+                  padding: const pw.EdgeInsets.only(bottom: 2),
+                  child: pw.FittedBox(
+                    fit: pw.BoxFit.scaleDown,
+                    alignment: pw.Alignment.center,
+                    child: pw.Directionality(
+                      textDirection: pw.TextDirection.rtl,
+                      child: pw.Text(
+                        piece.customerName,
+                        textAlign: pw.TextAlign.center,
                         textDirection: pw.TextDirection.rtl,
                         softWrap: false,
                         maxLines: 1,
-                        style: pw.TextStyle(font: arabicFont, fontSize: 12),
+                        style: pw.TextStyle(
+                          font: arabicFont,
+                          fontSize:
+                              DocumentPrintSupport.measurementCustomerNameSize(
+                            piece.customerName,
+                          ),
+                        ),
                       ),
-                      pw.Text('النوع: $typeLabel',
-                          textAlign: pw.TextAlign.right,
-                          textDirection: pw.TextDirection.rtl,
-                          style: pw.TextStyle(font: arabicFont, fontSize: 11)),
-                      pw.Text('الطلب: ${piece.orderNumber}',
-                          textAlign: pw.TextAlign.right,
-                          textDirection: pw.TextDirection.rtl,
-                          style: pw.TextStyle(font: arabicFont, fontSize: 11)),
-                      pw.Text('تاريخ الطلب: ${piece.orderDateText}',
-                          textAlign: pw.TextAlign.right,
-                          textDirection: pw.TextDirection.rtl,
-                          style: pw.TextStyle(font: arabicFont, fontSize: 11)),
-                      pw.Text('الاستلام: ${piece.deliveryDateText}',
-                          textAlign: pw.TextAlign.right,
-                          textDirection: pw.TextDirection.rtl,
-                          style: pw.TextStyle(font: arabicFont, fontSize: 11)),
-                      pw.Text('التتبع: ${piece.trackingCode}',
-                          textAlign: pw.TextAlign.right,
-                          textDirection: pw.TextDirection.rtl,
-                          style: pw.TextStyle(font: arabicFont, fontSize: 11)),
-                    ],
+                    ),
                   ),
+                ),
+                pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Container(
+                      margin: const pw.EdgeInsets.only(top: 5),
+                      width: 60,
+                      child: pw.BarcodeWidget(
+                        barcode: pw.Barcode.qrCode(),
+                        data: qrValue,
+                        width: 60,
+                        height: 60,
+                        drawText: false,
+                      ),
+                    ),
+                    pw.SizedBox(width: 8),
+                    pw.Expanded(
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.end,
+                        children: [
+                          pw.Text('النوع: $typeLabel',
+                              textAlign: pw.TextAlign.right,
+                              textDirection: pw.TextDirection.rtl,
+                              style: pw.TextStyle(
+                                  font: arabicFont, fontSize: 11)),
+                          pw.Text('الطلب: ${piece.orderNumber}',
+                              textAlign: pw.TextAlign.right,
+                              textDirection: pw.TextDirection.rtl,
+                              style: pw.TextStyle(
+                                  font: arabicFont, fontSize: 11)),
+                          pw.Text('تاريخ الطلب: ${piece.orderDateText}',
+                              textAlign: pw.TextAlign.right,
+                              textDirection: pw.TextDirection.rtl,
+                              style: pw.TextStyle(
+                                  font: arabicFont, fontSize: 11)),
+                          pw.Text('الاستلام: ${piece.deliveryDateText}',
+                              textAlign: pw.TextAlign.right,
+                              textDirection: pw.TextDirection.rtl,
+                              style: pw.TextStyle(
+                                  font: arabicFont, fontSize: 11)),
+                          pw.Text('التتبع: ${piece.trackingCode}',
+                              textAlign: pw.TextAlign.right,
+                              textDirection: pw.TextDirection.rtl,
+                              style: pw.TextStyle(
+                                  font: arabicFont, fontSize: 11)),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),

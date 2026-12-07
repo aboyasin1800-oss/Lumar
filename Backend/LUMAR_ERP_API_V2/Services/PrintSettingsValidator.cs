@@ -10,6 +10,8 @@ public static class PrintSettingsValidator
         "MeasurementCardLocation",
         "MeasurementCardPhone1",
         "MeasurementCardPhone2",
+        "TailoringReceiptTerms",
+        "TailoringFinalInvoiceTerms",
     };
 
     public static Dictionary<string, string> NormalizeAndValidate(IReadOnlyDictionary<string, string> input)

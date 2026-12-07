@@ -2,6 +2,7 @@ using LUMAR_ERP_API_V2.Authorization;
 using LUMAR_ERP_API_V2.Data;
 using LUMAR_ERP_API_V2.DTOs.Finance;
 using LUMAR_ERP_API_V2.FinancialFoundation;
+using LUMAR_ERP_API_V2.Repositories;
 using LUMAR_ERP_API_V2.Services;
 using Microsoft.AspNetCore.Mvc;
 
@@ -123,7 +124,7 @@ public sealed class FinanceController(
         var user = await userContext.GetCurrentUserAsync(ct);
         if (user is null)
             return Unauthorized();
-        if (!IsSystemAdministrator(user.Role))
+        if (!CanFundCapital(user.Role))
             return StatusCode(StatusCodes.Status403Forbidden, "تمويل رأس المال مقيد بصلاحية مسؤول النظام.");
 
         await using var connection = operationalConnections.Create();
@@ -173,6 +174,9 @@ public sealed class FinanceController(
     }
 
     [HttpPost] [HttpPut("{id:int}")] [HttpDelete("{id:int}")] [ProducesResponseType(StatusCodes.Status405MethodNotAllowed)] public IActionResult WriteDisabled() => StatusCode(StatusCodes.Status405MethodNotAllowed, "Finance writes are disabled outside approved financial operations.");
+
+    internal static bool CanFundCapital(string? role) =>
+        AuthRepository.IsAdministrativeRole(role);
 
     private static bool IsSystemAdministrator(string? role)
     {

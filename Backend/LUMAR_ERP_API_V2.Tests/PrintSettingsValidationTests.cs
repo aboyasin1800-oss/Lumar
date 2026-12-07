@@ -18,9 +18,11 @@ public sealed class PrintSettingsValidationTests
             ["MeasurementCardPhone1"] = "777777777",
             ["MeasurementCardPhone2"] = "666666666",
             ["MeasurementCardHeaderImage"] = "https://example.com/logo.png",
+            ["TailoringReceiptTerms"] = "شروط إيصال قابلة للتعديل",
+            ["TailoringFinalInvoiceTerms"] = "شروط فاتورة قابلة للتعديل",
         });
 
-        Assert.Equal(6, result.Count);
+        Assert.Equal(8, result.Count);
         Assert.Equal("true", result["MeasurementCardHeaderUseImage"]);
         Assert.Equal("LUMAR", result["MeasurementCardHeaderName"]);
     }

@@ -76,6 +76,12 @@ class _PrintSettingsScreenState extends State<PrintSettingsScreen> {
         'MeasurementCardPhone2': TextEditingController(
           text: header.phone2,
         ),
+        DocumentPrintHeader.receiptTermsSettingKey: TextEditingController(
+          text: header.receiptTerms,
+        ),
+        DocumentPrintHeader.invoiceTermsSettingKey: TextEditingController(
+          text: header.invoiceTerms,
+        ),
       };
 
       for (final entry in controllerMap.entries) {
@@ -198,6 +204,12 @@ class _PrintSettingsScreenState extends State<PrintSettingsScreen> {
           _controllers['MeasurementCardPhone1']?.text.trim() ?? '';
       payload['MeasurementCardPhone2'] =
           _controllers['MeasurementCardPhone2']?.text.trim() ?? '';
+      payload[DocumentPrintHeader.receiptTermsSettingKey] =
+          _controllers[DocumentPrintHeader.receiptTermsSettingKey]?.text.trim() ??
+              '';
+      payload[DocumentPrintHeader.invoiceTermsSettingKey] =
+          _controllers[DocumentPrintHeader.invoiceTermsSettingKey]?.text.trim() ??
+              '';
 
       final response = await http.put(
         Uri.parse('$_baseUrl/settings/print-config'),
@@ -409,6 +421,44 @@ class _PrintSettingsContent extends StatelessWidget {
                   decoration: const InputDecoration(
                     labelText: 'الهاتف الثاني',
                     prefixIcon: Icon(Icons.phone_android_outlined),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  'شروط مستندات الطباعة',
+                  style: UiPalette.adaptiveTextStyle(
+                    context,
+                    backgroundColor: UiPalette.surfaceCard,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller:
+                      controllers[DocumentPrintHeader.receiptTermsSettingKey],
+                  minLines: 5,
+                  maxLines: 10,
+                  textAlign: TextAlign.right,
+                  textDirection: TextDirection.rtl,
+                  decoration: const InputDecoration(
+                    labelText: ' إيصال طلب التفصيل',
+                    alignLabelWithHint: true,
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller:
+                      controllers[DocumentPrintHeader.invoiceTermsSettingKey],
+                  minLines: 5,
+                  maxLines: 10,
+                  textAlign: TextAlign.right,
+                  textDirection: TextDirection.rtl,
+                  decoration: const InputDecoration(
+                    labelText: 'شروط الفاتورة',
+                    alignLabelWithHint: true,
                     border: OutlineInputBorder(),
                   ),
                 ),
