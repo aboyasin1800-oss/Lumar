@@ -17,8 +17,8 @@ public sealed class CustomerIdentityGeneratorTests
             var generator = sample % 2 == 0 ? first : second;
             var code = generator.GenerateCustomerCode();
             var identifier = generator.GenerateGlobalCustomerUid();
-            Assert.Equal(18, code.Length);
-            Assert.Matches("^C-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{5}-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{5}-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}$", code);
+            Assert.Equal(13, code.Length);
+            Assert.Matches("^C-[A-Z][0-9]{4}-[A-Z][0-9]{4}$", code);
             Assert.True(generator.ValidateNewCustomerCode(code));
             Assert.Equal(7, identifier.Version);
             Assert.Contains(identifier.ToString("D")[19], "89ab");
@@ -31,13 +31,14 @@ public sealed class CustomerIdentityGeneratorTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("C10149")]
-    [InlineData("C-A7K3M-9Q8X2-RD4I")]
-    [InlineData("C-A7K3M-9Q8X2-RD4L")]
-    [InlineData("C-A7K3M-9Q8X2-RD4O")]
-    [InlineData("C-A7K3M-9Q8X2-RD4U")]
-    [InlineData("c-a7k3m-9q8x2-rd4f")]
-    [InlineData(" C-A7K3M-9Q8X2-RD4F")]
-    [InlineData("C-A7K3M-9Q8X2-RD4F\n")]
+    [InlineData("C-A7K3M-9Q8X2-RD4F")]
+    [InlineData("C-a1234-B5678")]
+    [InlineData("C-A123-B5678")]
+    [InlineData("C-A12345-B5678")]
+    [InlineData("C-A1234-b5678")]
+    [InlineData("C-A1234-55678")]
+    [InlineData(" C-A1234-B5678")]
+    [InlineData("C-A1234-B5678\n")]
     public void Validation_RejectsNonContractCodes(string? code)
     {
         Assert.False(new CustomerIdentityGenerator().ValidateNewCustomerCode(code));
@@ -46,6 +47,6 @@ public sealed class CustomerIdentityGeneratorTests
     [Fact]
     public void Validation_AcceptsDocumentedExample()
     {
-        Assert.True(new CustomerIdentityGenerator().ValidateNewCustomerCode("C-A7K3M-9Q8X2-RD4F"));
+        Assert.True(new CustomerIdentityGenerator().ValidateNewCustomerCode("C-A1234-B5678"));
     }
 }

@@ -21,7 +21,7 @@ void main() {
       expect(payload['customerName'], 'Customer Test Name');
       return http.Response(jsonEncode({
         'customerId': 42,
-        'customerCode': 'C-A7K3M-9Q8X2-RD4F',
+        'customerCode': 'C-A1234-B5678',
         'customerName': 'Customer Test Name',
         'phoneNumber': '775123456',
       }), 201);
@@ -31,12 +31,12 @@ void main() {
       phoneNumber: '775123456',
     );
     expect(created.customerId, 42);
-    expect(created.customerCode, 'C-A7K3M-9Q8X2-RD4F');
+    expect(created.customerCode, 'C-A1234-B5678');
     client.close();
   });
 
   for (final brightness in Brightness.values) {
-    for (final code in ['C10149', 'C-A7K3M-9Q8X2-RD4F']) {
+    for (final code in ['C10149', 'C-A1234-B5678']) {
       testWidgets('customer code search and edit $brightness $code', (tester) async {
         final http = _CustomerHttpOverrides(code);
         HttpOverrides.global = http;
@@ -55,7 +55,10 @@ void main() {
         await tester.pumpAndSettle();
         final codeField = find.byWidgetPredicate((widget) =>
             widget is TextField && widget.decoration?.labelText == 'رمز العميل');
-        expect(tester.widget<TextField>(codeField).readOnly, code.length == 18);
+        expect(
+          tester.widget<TextField>(codeField).readOnly,
+          RegExp(r'^C-[A-Z][0-9]{4}-[A-Z][0-9]{4}$').hasMatch(code),
+        );
         final nameField = find.byWidgetPredicate((widget) =>
             widget is TextField && widget.decoration?.labelText == 'اسم العميل');
         await tester.enterText(nameField, 'Updated Customer Name');

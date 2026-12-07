@@ -9,10 +9,9 @@ the .NET 10 standard Guid.CreateVersion7 API. Existing rows are assigned SQL NEW
 deployment; all migrated official paths explicitly supply UUIDv7. Neither version is
 a secret. A UUID has 128 bits of structure, not 128 independent random bits for v7.
 
-CustomerCode remains nvarchar(20). New codes have exactly 18 characters:
-`C-XXXXX-XXXXX-XXXX`. Alphabet: `0123456789ABCDEFGHJKMNPQRSTVWXYZ`.
-Each of the 14 independent symbols uses RandomNumberGenerator.GetInt32(32): 70 bits.
-I, L, O and U are excluded. This is symbol sampling, not a custom Base32 encoder.
+CustomerCode remains nvarchar(20). New codes have exactly 13 characters:
+`C-A1234-B5678`. Format: `C-` + one English uppercase letter + four digits + `-` + one English uppercase letter + four digits.
+Letters use RandomNumberGenerator.GetInt32(26) and digits use RandomNumberGenerator.GetInt32(10).
 Unique constraints remain the final collision guard. A collision fails the transaction;
 it never reuses a customer, merges by phone, or silently rewrites a committed identity.
 No offline queue, client UID input, fingerprint, operation ID or replay contract is added.
@@ -111,7 +110,7 @@ ID/code SHA256 before and after:
 | CURRENT CUSTOMER COUNT | 393 |
 | GLOBAL UID TYPE / COLUMN | uniqueidentifier NOT NULL / dbo.Customers.GlobalCustomerUid |
 | UUID VERSION / GENERATOR | v7 / Guid.CreateVersion7 for official creates; SQL NEWID v4 for backfill and compatibility default |
-| CUSTOMER CODE FORMAT / LENGTH | C-XXXXX-XXXXX-XXXX / 18 |
+| CUSTOMER CODE FORMAT / LENGTH | C-A1234-B5678 / 13 |
 | CUSTOMER CODE RANDOM BITS | 70, RandomNumberGenerator.GetInt32(32) per symbol |
 | CUSTOMER CODE ALPHABET | 0123456789ABCDEFGHJKMNPQRSTVWXYZ |
 | CUSTOMERCODE COLUMN ALTERED | NO; nvarchar(20), 40 bytes, existing unique object retained |

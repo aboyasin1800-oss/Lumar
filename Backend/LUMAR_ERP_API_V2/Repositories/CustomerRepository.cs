@@ -90,7 +90,7 @@ public sealed class CustomerRepository(ReadOnlySqlConnectionFactory connections,
     {
         var customerCode = customer.CustomerCode ?? IdentityGenerator.GenerateCustomerCode();
         if (!IdentityGenerator.ValidateNewCustomerCode(customerCode))
-            throw new ArgumentException("كود العميل الجديد يجب أن يطابق الصيغة C-XXXXX-XXXXX-XXXX بأحرف كبيرة معتمدة.");
+            throw new ArgumentException("كود العميل الجديد يجب أن يطابق الصيغة C-A1234-B5678 بحرف إنجليزي كبير وأربع أرقام في كل جزء.");
         var parentId = await ResolveParentIdAsync(customer.ParentCustomerId, customer.ReferralCode, cancellationToken);
         await using var connection = operationalConnections.Create();
         await connection.OpenAsync(cancellationToken);

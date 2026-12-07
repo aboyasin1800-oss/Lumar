@@ -161,8 +161,7 @@ class _CustomerPageState extends State<CustomerPage> {
   Future<void> _form(Map<String, dynamic> customer) async {
     final formKey = GlobalKey<FormState>();
     final code = TextEditingController(text: customer['customerCode']);
-    final fixedCode = code.text.length == 18 &&
-      RegExp(r'^C-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{5}-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{5}-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}$')
+    final fixedCode = RegExp(r'^C-[A-Z][0-9]{4}-[A-Z][0-9]{4}$')
         .hasMatch(code.text);
     final name = TextEditingController(text: customer['customerName']);
     final phone = TextEditingController(text: customer['phoneNumber']);
