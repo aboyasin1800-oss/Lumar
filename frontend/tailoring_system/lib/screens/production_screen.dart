@@ -758,6 +758,7 @@ class _ProductionOrdersRootTabState extends State<_ProductionOrdersRootTab>
               for (final filter in [null, ..._OrderStateFilter.values])
               _OrdersListTab(
                 rows: _indexedRows,
+                orderItems: widget.orderItems,
                 routesByProductTypeId: widget.routesByProductTypeId,
                 onRefresh: widget.onRefresh,
                 searchQuery: _searchQuery,
@@ -850,6 +851,7 @@ enum _OrderStateFilter { newOrders, inProduction, readyForDelivery }
 class _OrdersListTab extends StatefulWidget {
   const _OrdersListTab({
     required this.rows,
+    required this.orderItems,
     required this.routesByProductTypeId,
     required this.onRefresh,
     required this.searchQuery,
@@ -857,6 +859,7 @@ class _OrdersListTab extends StatefulWidget {
   });
 
   final List<_ProductionOrderRow> rows;
+  final List<Map<String, dynamic>> orderItems;
   final Map<int, List<String>> routesByProductTypeId;
   final VoidCallback onRefresh;
   final String searchQuery;
@@ -1071,7 +1074,8 @@ class _OrdersListTabState extends State<_OrdersListTab>
                       color: Colors.transparent,
                       child: InkWell(
                         borderRadius: BorderRadius.circular(12),
-                        onTap: () => AppNavigation.push(
+                        onTap: () {
+                        AppNavigation.push(
                           context,
                           (_) => ProductionOrderDetailScreen(
                             orderId: row.orderId,
@@ -1082,13 +1086,23 @@ class _OrdersListTabState extends State<_OrdersListTab>
                             dueDate: row.dueDate,
                             status: row.status,
                             pieces: row.pieces,
+                            orderItems: widget.orderItems
+                                .where((item) {
+                                  final itemOrderId = (item['orderId'] ??
+                                          item['order_id'] ??
+                                          -1) as int? ??
+                                      -1;
+                                  return itemOrderId == row.orderId;
+                                })
+                                .toList(),
                             routesByProductTypeId: widget.routesByProductTypeId,
                             onRefreshed: () async {
                               widget.onRefresh();
                               return true;
                             },
                           ),
-                        ),
+                        );
+                      },
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 14, vertical: 12),
@@ -1407,6 +1421,7 @@ class ProductionOrderDetailScreen extends StatefulWidget {
     required this.dueDate,
     required this.status,
     required this.pieces,
+    this.orderItems = const [],
     required this.routesByProductTypeId,
     this.onRefreshed,
     super.key,
@@ -1420,6 +1435,7 @@ class ProductionOrderDetailScreen extends StatefulWidget {
   final dynamic dueDate;
   final String status;
   final List<Map<String, dynamic>> pieces;
+  final List<Map<String, dynamic>> orderItems;
   final Map<int, List<String>> routesByProductTypeId;
   final Future<bool> Function()? onRefreshed;
 
@@ -1447,6 +1463,8 @@ class _ProductionOrderDetailData {
 class _ProductionOrderDetailScreenState
     extends State<ProductionOrderDetailScreen> {
   late Future<_ProductionOrderDetailData> _future;
+  final Map<int, Map<String, dynamic>> _pieceCardPrefetches = {};
+  final Set<int> _pieceCardPrefetchStarted = {};
 
   @override
   void initState() {
@@ -1454,12 +1472,49 @@ class _ProductionOrderDetailScreenState
     _future = _load();
   }
 
+  Future<Map<String, dynamic>?> _prefetchPieceCard(
+      ProductionApi api, int pieceId) async {
+    try {
+      final value = await api.get(
+        '/production/pieces/$pieceId/work-card',
+      );
+      return Map<String, dynamic>.from(value as Map);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _startPieceCardPrefetches(List<Map<String, dynamic>> pieces) {
+    final api = ProductionApi();
+    for (final piece in pieces) {
+      final pieceId = (piece['pieceId'] ?? piece['id'] ?? -1) as int? ?? -1;
+      if (pieceId <= 0 ||
+          _pieceCardPrefetchStarted.contains(pieceId)) {
+        continue;
+      }
+
+      _pieceCardPrefetchStarted.add(pieceId);
+      _prefetchPieceCard(api, pieceId).then((card) {
+        if (!mounted || card == null) return;
+        _pieceCardPrefetches[pieceId] = card;
+      });
+    }
+  }
+
   Future<_ProductionOrderDetailData> _load() async {
     final api = ProductionApi();
     final order =
         await api.get('/orders/${widget.orderId}') as Map<String, dynamic>;
-    final orderItems = await api.list('/orders/${widget.orderId}/items');
-    final pieces = await api.list('/orders/${widget.orderId}/pieces');
+    final orderItems = widget.orderItems.isNotEmpty
+        ? widget.orderItems
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList()
+        : await api.list('/orders/${widget.orderId}/items');
+    final pieces = widget.pieces.isNotEmpty
+        ? widget.pieces
+            .map((piece) => Map<String, dynamic>.from(piece))
+            .toList()
+        : await api.list('/orders/${widget.orderId}/pieces');
 
     final typeCounts = <String, int>{};
     for (final item in orderItems) {
@@ -1476,52 +1531,23 @@ class _ProductionOrderDetailScreenState
     }
 
     final statusesByPieceId = <int, String>{};
-    final workCards = await Future.wait(pieces.map((piece) async {
+    for (final piece in pieces) {
       final pieceId = (piece['pieceId'] ?? piece['id'] ?? -1) as int? ?? -1;
-      if (pieceId <= 0) return <int, String>{};
-      try {
-        final card = await api.get('/production/pieces/$pieceId/work-card');
-        final history = (card is Map<String, dynamic>
-                ? (card['trackingHistory'] as List? ?? const [])
-                : const [])
-            .cast<Map<String, dynamic>>();
-        if (history.isEmpty) {
-          return <int, String>{
-            pieceId:
-                _normalizePieceStatus((piece['pieceStatus'] ?? '').toString())
-          };
-        }
-        final latest =
-            history.where((event) => event.isNotEmpty).reduce((current, next) {
-          final currentTime = DateTime.tryParse(
-              (current['eventTime'] ?? current['createdAt'] ?? '').toString());
-          final nextTime = DateTime.tryParse(
-              (next['eventTime'] ?? next['createdAt'] ?? '').toString());
-          if (currentTime == null) return next;
-          if (nextTime == null) return current;
-          return nextTime.isAfter(currentTime) ? next : current;
-        });
-        final value =
-            ((latest['status'] ?? latest['stage'] ?? '').toString()).trim();
-        return <int, String>{
-          pieceId: _normalizePieceStatus(
-              value.isEmpty ? (piece['pieceStatus'] ?? '').toString() : value)
-        };
-      } catch (_) {
-        return <int, String>{
-          pieceId:
-              _normalizePieceStatus((piece['pieceStatus'] ?? '').toString())
-        };
-      }
-    }));
-
-    for (final item in workCards) {
-      statusesByPieceId.addAll(item);
+      if (pieceId <= 0) continue;
+      final existingStatus = (piece['lastEventStatus'] ??
+              piece['lastStage'] ??
+              piece['pieceStatus'] ??
+              '')
+          .toString();
+      statusesByPieceId[pieceId] =
+          _normalizePieceStatus(existingStatus);
     }
 
     final typeSummary = typeCounts.entries
         .map((entry) => '${entry.value} ${entry.key}')
         .join(' - ');
+
+    _startPieceCardPrefetches(pieces);
 
     return _ProductionOrderDetailData(
       order: order,
@@ -1534,6 +1560,9 @@ class _ProductionOrderDetailScreenState
 
   Future<bool> _reloadAfterPieceChange() async {
     final refreshedData = await _load();
+    _pieceCardPrefetches.clear();
+    _pieceCardPrefetchStarted.clear();
+    _startPieceCardPrefetches(refreshedData.pieces);
     if (!mounted) return false;
     setState(() {
       _future = Future<_ProductionOrderDetailData>.value(refreshedData);
@@ -1727,13 +1756,17 @@ class _ProductionOrderDetailScreenState
               DataCell(
                 TextButton(
                   onPressed: pieceId > 0
-                      ? () => AppNavigation.push(
+                      ? () {
+                          AppNavigation.push(
                             context,
                             (_) => ProductionPieceDetailsScreen(
                               pieceId: pieceId,
+                              initialPiece: piece,
+                              prefetchedCard: _pieceCardPrefetches[pieceId],
                               onRefreshed: _reloadAfterPieceChange,
                             ),
-                          )
+                          );
+                        }
                       : null,
                   child: const Text('تفاصيل'),
                 ),
@@ -2440,10 +2473,17 @@ class _PiecesTabState extends State<PiecesTab> {
                             subtitle: Text(
                                 '${p['trackingCode']}  •  ${_productionDisplayLabel(p['pieceStatus'])}'),
                             trailing: const Icon(Icons.chevron_left),
-                            onTap: () => AppNavigation.push(
+                            onTap: () {
+                              AppNavigation.push(
                                 context,
                                 (_) => ProductionPieceDetailsScreen(
-                                    pieceId: p['pieceId'] as int))));
+                                  pieceId: p['pieceId'] as int,
+                                  initialPiece: p,
+                                ),
+                              );
+                            },
+                        ),
+                    );
                   }))
     ]);
   }
@@ -2451,8 +2491,14 @@ class _PiecesTabState extends State<PiecesTab> {
 
 class ProductionPieceDetailsScreen extends StatefulWidget {
   const ProductionPieceDetailsScreen(
-      {required this.pieceId, this.onRefreshed, super.key});
+      {required this.pieceId,
+      this.initialPiece,
+      this.prefetchedCard,
+      this.onRefreshed,
+      super.key});
   final int pieceId;
+  final Map<String, dynamic>? initialPiece;
+  final Map<String, dynamic>? prefetchedCard;
   final Future<bool> Function()? onRefreshed;
   @override
   State<ProductionPieceDetailsScreen> createState() =>
@@ -2463,12 +2509,10 @@ class _PieceDetailData {
   const _PieceDetailData({
     required this.card,
     required this.route,
-    required this.scanners,
   });
 
   final Map<String, dynamic> card;
   final Map<String, dynamic>? route;
-  final List<Map<String, dynamic>> scanners;
 }
 
 class _ProductionPieceDetailsScreenState
@@ -2476,6 +2520,7 @@ class _ProductionPieceDetailsScreenState
   final api = ProductionApi();
   late Future<_PieceDetailData> future;
   bool _manualAdvanceBusy = false;
+  bool _usePrefetchedCard = true;
 
   @override
   void initState() {
@@ -2483,14 +2528,45 @@ class _ProductionPieceDetailsScreenState
     future = load();
   }
 
-  Future<_PieceDetailData> load() async {
-    final cardFuture = api
-        .get('/production/pieces/${widget.pieceId}/work-card')
-        .then((value) => value as Map<String, dynamic>);
-    final scannersFuture = api.list('/production/scanners');
+  bool _hasCompletePieceCardData(Map<String, dynamic> piece) {
+    const requiredFields = <String>[
+      'trackingCode',
+      'pieceType',
+      'pieceStatus',
+      'measurementSnapshot',
+      'trackingHistory',
+      'customerName',
+      'orderNumber',
+      'pieceNumber',
+      'fabricType',
+      'fabricColor',
+      'notes1',
+      'notes2',
+      'request1',
+      'request2',
+      'specialRequest',
+    ];
+    if (!requiredFields.every(piece.containsKey)) return false;
+    if (piece['trackingHistory'] is! List) return false;
+    return (piece['trackingCode'] ?? '').toString().trim().isNotEmpty;
+  }
 
-    final card = await cardFuture;
-    final scanners = await scannersFuture;
+  Future<_PieceDetailData> load() async {
+    final initialCard = widget.initialPiece;
+    final prefetchedCard = widget.prefetchedCard;
+    final Map<String, dynamic> card;
+    if (_usePrefetchedCard && prefetchedCard != null) {
+      card = Map<String, dynamic>.from(prefetchedCard);
+    } else if (_usePrefetchedCard &&
+        initialCard != null &&
+        _hasCompletePieceCardData(initialCard)) {
+      card = Map<String, dynamic>.from(initialCard);
+    } else {
+      card = await api
+          .get('/production/pieces/${widget.pieceId}/work-card')
+          .then((value) => Map<String, dynamic>.from(value as Map));
+    }
+
     Map<String, dynamic>? route;
     final trackingCode = (card['trackingCode'] as String?)?.trim();
     if (trackingCode != null && trackingCode.isNotEmpty) {
@@ -2506,10 +2582,11 @@ class _ProductionPieceDetailsScreenState
       }
     }
 
-    return _PieceDetailData(card: card, route: route, scanners: scanners);
+    return _PieceDetailData(card: card, route: route);
   }
 
   void reload() {
+    _usePrefetchedCard = false;
     setState(() {
       _manualAdvanceBusy = false;
       future = load();
@@ -2643,6 +2720,7 @@ class _ProductionPieceDetailsScreenState
     );
 
     try {
+      _usePrefetchedCard = false;
       final refreshedDetails = await load();
       if (!mounted) return;
       setState(() {
@@ -2906,8 +2984,12 @@ class _ProductionPieceDetailsScreenState
               ProductionTimeline(events: history),
               const SizedBox(height: 14),
               FilledButton.icon(
-                  onPressed: () => AppNavigation.push(context,
-                      (_) => WorkCardPreviewScreen(pieceId: widget.pieceId)),
+                  onPressed: () {
+                    AppNavigation.push(
+                      context,
+                      (_) => WorkCardPreviewScreen(pieceId: widget.pieceId),
+                    );
+                  },
                   icon: const Icon(Icons.badge_outlined),
                   label: const Text('فتح بطاقة التشغيل'))
             ]);
@@ -3843,13 +3925,16 @@ class ReadyMadeDetailsScreen extends StatelessWidget {
                       }
                     }
                     return InkWell(
-                        onTap: () => AppNavigation.push(
+                        onTap: () {
+                          AppNavigation.push(
                             context,
                             (_) => ReadyMadePieceDetailsScreen(
-                                  piece: piece,
-                                  api: api,
-                                  onRefreshed: onRefresh,
-                                )),
+                              piece: piece,
+                              api: api,
+                              onRefreshed: onRefresh,
+                            ),
+                          );
+                        },
                         child: Card(
                             child: Padding(
                                 padding: const EdgeInsets.all(14),
@@ -3915,7 +4000,9 @@ class _ReadyMadePieceDetailsScreenState
         widget.piece['readyMadeProductionOrderPieceInstanceId'] as int;
     final results = await Future.wait([
       widget.api.getReadyMadeWorkCard(pieceId),
-      widget.api.get('/production/readymade-pieces/route?pieceId=$pieceId'),
+      widget.api.get(
+        '/production/readymade-pieces/route?pieceId=$pieceId',
+      ),
       widget.api.getReadyMadePieceTracking(pieceId),
     ]);
     return _ReadyMadePieceDetails(
@@ -4017,14 +4104,17 @@ class _ReadyMadePieceDetailsScreenState
             IconButton(
               tooltip: 'بطاقة التشغيل',
               icon: const Icon(Icons.badge_outlined),
-              onPressed: () => AppNavigation.push(
+              onPressed: () {
+              final pieceId = widget
+                  .piece['readyMadeProductionOrderPieceInstanceId'] as int;
+              AppNavigation.push(
                 context,
                 (_) => WorkCardPreviewScreen(
-                  pieceId: widget
-                      .piece['readyMadeProductionOrderPieceInstanceId'] as int,
+                  pieceId: pieceId,
                   readyMade: true,
                 ),
-              ),
+              );
+            },
             ),
           ],
         ),
@@ -4455,19 +4545,21 @@ class ProductionApi {
           as Map<String, dynamic>;
     }
     try {
-      return (await get('/production/pieces/route?trackingCode=$encoded'))
-          as Map<String, dynamic>;
+      return (await get(
+        '/production/pieces/route?trackingCode=$encoded',
+      )) as Map<String, dynamic>;
     } on ProductionApiException catch (error) {
       if (error.statusCode != 404) rethrow;
       return (await get(
-              '/production/readymade-pieces/route?trackingCode=$encoded'))
-          as Map<String, dynamic>;
+        '/production/readymade-pieces/route?trackingCode=$encoded',
+      )) as Map<String, dynamic>;
     }
   }
 
   Future<Map<String, dynamic>> getReadyMadeWorkCard(int pieceId) async =>
-      (await get('/production/readymade-pieces/$pieceId/work-card'))
-          as Map<String, dynamic>;
+      (await get(
+        '/production/readymade-pieces/$pieceId/work-card',
+      )) as Map<String, dynamic>;
 
   Future<List<Map<String, dynamic>>> getReadyMadePieceTracking(int pieceId) =>
       list('/production/readymade-pieces/$pieceId/tracking');
