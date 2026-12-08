@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -7,7 +8,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 import '../core/document_printing.dart';
-import '../repositories/finance_repository.dart';
+import '../services/general_cash_account_state.dart';
 import '../widgets/cash_account_picker.dart';
 
 class ReadySalesScreen extends StatefulWidget {
@@ -45,6 +46,8 @@ class _ReadySalesScreenState extends State<ReadySalesScreen> {
   bool _selling = false;
   String? _saleReference;
   String paymentMethod = 'نقداً';
+  final GeneralCashAccountState _generalCashAccountState =
+      GeneralCashAccountState.instance;
   int? selectedCashAccountId;
   CashAccountAvailability cashAccountAvailability =
       CashAccountAvailability.loading;
@@ -52,12 +55,15 @@ class _ReadySalesScreenState extends State<ReadySalesScreen> {
   @override
   void initState() {
     super.initState();
+    _generalCashAccountState.addListener(_handleGeneralCashAccountChanged);
+    unawaited(_generalCashAccountState.ensureLoaded());
     productsFuture = _loadProducts();
     _loadEmployees();
   }
 
   @override
   void dispose() {
+    _generalCashAccountState.removeListener(_handleGeneralCashAccountChanged);
     productSearch.dispose();
     customerSearch.dispose();
     quantityController.dispose();
@@ -110,15 +116,32 @@ class _ReadySalesScreenState extends State<ReadySalesScreen> {
     }
   }
 
+  void _handleGeneralCashAccountChanged() {
+    if (!mounted) return;
+    setState(() {
+      selectedCashAccountId = _generalCashAccountState.accountId;
+      cashAccountAvailability = switch (_generalCashAccountState.status) {
+        GeneralCashAccountStatus.loading => CashAccountAvailability.loading,
+        GeneralCashAccountStatus.ready => CashAccountAvailability.ready,
+        GeneralCashAccountStatus.unavailable =>
+          CashAccountAvailability.unavailable,
+        GeneralCashAccountStatus.failed => CashAccountAvailability.failed,
+        GeneralCashAccountStatus.notLoaded => CashAccountAvailability.loading,
+      };
+    });
+  }
+
   Future<void> _loadGeneralCashAccountDefault() async {
     final generalCashAccount =
-        await FinanceRepository().resolveGeneralCashAccount(
-      requireReceiptEnabled: true,
-    );
-    if (!mounted || generalCashAccount == null) return;
+        await _generalCashAccountState.ensureLoaded();
+    if (!mounted) return;
     setState(() {
-      selectedCashAccountId = generalCashAccount.id;
-      cashAccountAvailability = CashAccountAvailability.ready;
+      selectedCashAccountId = generalCashAccount?.id;
+      cashAccountAvailability = switch (_generalCashAccountState.status) {
+        GeneralCashAccountStatus.ready => CashAccountAvailability.ready,
+        GeneralCashAccountStatus.failed => CashAccountAvailability.failed,
+        _ => CashAccountAvailability.unavailable,
+      };
     });
   }
 
@@ -303,7 +326,6 @@ class _ReadySalesScreenState extends State<ReadySalesScreen> {
         selectedProduct = null;
         selectedCustomer = null;
         selectedEmployeeCode = null;
-        selectedCashAccountId = null;
         customerSearch.clear();
         discountController.text = '0';
         paidController.text = '0';

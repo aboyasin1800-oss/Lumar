@@ -2384,6 +2384,40 @@ class _PrintService {
 }
 
 @visibleForTesting
+List<({int number, String text})> buildMeasurementRequestLines({
+  required String request1,
+  required String request2,
+  required String specialRequest,
+}) {
+  bool isActualRequest(String value) {
+    final normalized = value.trim();
+    if (normalized.isEmpty) return false;
+    return !{
+      'لا يوجد',
+      'لايوجد',
+      'غير محدد',
+      'لا توجد',
+      '-',
+      '—',
+      'none',
+      'null',
+    }.contains(normalized.toLowerCase());
+  }
+
+  final lines = <({int number, String text})>[];
+  if (isActualRequest(request1)) {
+    lines.add((number: 1, text: request1.trim()));
+  }
+  if (isActualRequest(request2)) {
+    lines.add((number: 2, text: request2.trim()));
+  }
+  if (isActualRequest(specialRequest)) {
+    lines.add((number: 3, text: specialRequest.trim()));
+  }
+  return lines;
+}
+
+@visibleForTesting
 Future<Uint8List> renderMeasurementCardPdfForTest(
   List<Map<String, dynamic>> cards, {
   required DocumentPrintHeader header,
@@ -2538,42 +2572,29 @@ class _MeasurementCardPdfGenerator {
       );
     }
 
+    final measurementRequestLines = buildMeasurementRequestLines(
+      request1: piece.request1,
+      request2: piece.request2,
+      specialRequest: piece.specialRequest,
+    );
     final specialRows = <pw.Widget>[];
-    if (piece.request1.isNotEmpty ||
-        piece.request2.isNotEmpty ||
-        piece.specialRequest.isNotEmpty) {
+    for (var index = 0;
+        index < measurementRequestLines.length;
+        index++) {
+      final line = measurementRequestLines[index];
       specialRows.add(pw.Align(
         alignment: pw.Alignment.centerRight,
         child: pw.Text(
-          '  1: ${piece.request1.isNotEmpty ? piece.request1 : 'لا يوجد'}',
+          '  ${line.number}: ${line.text}',
           textAlign: pw.TextAlign.right,
           textDirection: pw.TextDirection.rtl,
           style:
               pw.TextStyle(font: arabicFont, fontSize: layout.requestTextSize),
         ),
       ));
-      specialRows.add(pw.SizedBox(height: layout.sectionSpacing));
-      specialRows.add(pw.Align(
-        alignment: pw.Alignment.centerRight,
-        child: pw.Text(
-          '  2: ${piece.request2.isNotEmpty ? piece.request2 : 'لا يوجد'}',
-          textAlign: pw.TextAlign.right,
-          textDirection: pw.TextDirection.rtl,
-          style:
-              pw.TextStyle(font: arabicFont, fontSize: layout.requestTextSize),
-        ),
-      ));
-      specialRows.add(pw.SizedBox(height: layout.sectionSpacing));
-      specialRows.add(pw.Align(
-        alignment: pw.Alignment.centerRight,
-        child: pw.Text(
-          '4 : ${piece.specialRequest.isNotEmpty ? piece.specialRequest : 'لا يوجد'}',
-          textAlign: pw.TextAlign.right,
-          textDirection: pw.TextDirection.rtl,
-          style:
-              pw.TextStyle(font: arabicFont, fontSize: layout.requestTextSize),
-        ),
-      ));
+      if (index < measurementRequestLines.length - 1) {
+        specialRows.add(pw.SizedBox(height: layout.sectionSpacing));
+      }
     }
 
     String measurementText(dynamic value) {

@@ -10,6 +10,58 @@ import 'package:tailoring_system/screens/printing_screen.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('measurement request display keeps only request 1', () {
+    final lines = buildMeasurementRequestLines(
+      request1: 'تخصيص الجيب',
+      request2: '',
+      specialRequest: 'لا يوجد',
+    );
+
+    expect(lines.map((line) => line.number).toList(), [1]);
+    expect(lines.map((line) => line.text).toList(), ['تخصيص الجيب']);
+  });
+
+  test('measurement request display keeps request 1 and 2', () {
+    final lines = buildMeasurementRequestLines(
+      request1: 'تخصيص الجيب',
+      request2: 'توسيع اليد',
+      specialRequest: '',
+    );
+
+    expect(lines.map((line) => line.number).toList(), [1, 2]);
+  });
+
+  test('measurement request display keeps all three requests', () {
+    final lines = buildMeasurementRequestLines(
+      request1: 'طلب أول',
+      request2: 'طلب ثاني',
+      specialRequest: 'طلب خاص',
+    );
+
+    expect(lines.map((line) => line.number).toList(), [1, 2, 3]);
+  });
+
+  test('measurement request display hides missing request placeholders', () {
+    final lines = buildMeasurementRequestLines(
+      request1: 'لا يوجد',
+      request2: '  ',
+      specialRequest: '-',
+    );
+
+    expect(lines, isEmpty);
+  });
+
+  test('measurement request display keeps request 3 identity', () {
+    final lines = buildMeasurementRequestLines(
+      request1: '',
+      request2: '',
+      specialRequest: 'الطلب الخاص فقط',
+    );
+
+    expect(lines.map((line) => line.number).toList(), [3]);
+    expect(lines.single.text, 'الطلب الخاص فقط');
+  });
+
   test('extractRealPieceMeasurements keeps only actual measurement fields', () {
     final snapshot = {
       'الطول': '26',

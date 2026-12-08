@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../../core/ui_palette.dart';
 import '../../models/finance_models.dart';
+import '../../services/general_cash_account_state.dart';
 
 class GeneralCashAccountSettingsScreen extends StatefulWidget {
   const GeneralCashAccountSettingsScreen({super.key});
@@ -118,6 +119,19 @@ class _GeneralCashAccountSettingsScreenState
 
       final body = jsonDecode(response.body);
       final message = body is Map ? body['message']?.toString() : null;
+      final savedIdValue = body is Map ? body['cashAccountId'] : null;
+      final savedId = savedIdValue is num
+          ? savedIdValue.toInt()
+          : savedIdValue is String
+              ? int.tryParse(savedIdValue)
+              : _selectedCashAccountId;
+      final savedAccount = savedId == null
+          ? null
+          : _eligibleAccounts.cast<CashAccount?>().firstWhere(
+              (account) => account?.id == savedId,
+              orElse: () => null,
+            );
+      GeneralCashAccountState.instance.updateFromSavedSetting(savedAccount);
       if (!mounted) return;
       setState(() {
         _message = message ?? 'تم حفظ الصندوق النقدي العام الافتراضي.';
