@@ -15,9 +15,9 @@ import '../core/tailoring_order_documents_printing.dart';
 import '../core/ui_palette.dart';
 import '../models/customer_creation_models.dart';
 import '../models/sales_reference_models.dart';
-import '../repositories/finance_repository.dart';
 import '../repositories/loyalty_repository.dart';
 import '../services/auth_state.dart';
+import '../services/general_cash_account_state.dart';
 import '../services/screen_chrome_state.dart';
 import '../services/sales_reference_cache.dart';
 import '../widgets/cash_account_picker.dart';
@@ -246,6 +246,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   int _measurementRequestVersion = 0;
   final Map<int, int> _measurementRequests = {};
   final Map<int, int> _consumptionRequests = {};
+  final GeneralCashAccountState _generalCashAccountState =
+      GeneralCashAccountState.instance;
   int? _cashAccountId;
   CashAccountAvailability _cashAccountAvailability =
       CashAccountAvailability.loading;
@@ -347,6 +349,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _generalCashAccountState.addListener(_handleGeneralCashAccountChanged);
+    unawaited(_generalCashAccountState.ensureLoaded());
     WidgetsBinding.instance.addObserver(this);
     salesViewModeNotifier.addListener(_handleSalesViewModeChanged);
     _salesViewMode = salesViewModeNotifier.value;
@@ -911,6 +915,11 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       await _acceptCreatedOrder(decoded, payload, fromStatus: false);
     } on ApiClientException catch (error) {
       if (!mounted) return;
+      final advancePayment =
+          (_pendingCreatePayload?['advancePayment'] as num?)?.toDouble() ?? 0;
+      if (advancePayment > 0) {
+        unawaited(_generalCashAccountState.refreshOnceAfterFailure());
+      }
       final stale = _isStaleMeasurementCostQuote(error);
       if (!retryingPending && (stale || error.payload?['code'] == 'OrderCreateRejected')) {
         final payload = _pendingCreatePayload;
@@ -926,6 +935,11 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       }
       if (!verify) _showMessage(error.message);
     } catch (error) {
+      final advancePayment =
+          (_pendingCreatePayload?['advancePayment'] as num?)?.toDouble() ?? 0;
+      if (advancePayment > 0) {
+        unawaited(_generalCashAccountState.refreshOnceAfterFailure());
+      }
       debugPrint('Order creation failed: $error');
       if (!verify) _showMessage('تعذر تجهيز حفظ الطلب. أعد المحاولة.');
     } finally {
@@ -1449,13 +1463,25 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     _pendingCreatePayload = payload;
   }
 
+  void _handleGeneralCashAccountChanged() {
+    if (!mounted) return;
+    setState(() {
+      _cashAccountId = _generalCashAccountState.accountId;
+      _cashAccountAvailability = switch (_generalCashAccountState.status) {
+        GeneralCashAccountStatus.loading => CashAccountAvailability.loading,
+        GeneralCashAccountStatus.ready => CashAccountAvailability.ready,
+        GeneralCashAccountStatus.unavailable =>
+          CashAccountAvailability.unavailable,
+        GeneralCashAccountStatus.failed => CashAccountAvailability.failed,
+        GeneralCashAccountStatus.notLoaded => CashAccountAvailability.loading,
+      };
+    });
+  }
+
   Future<int?> _resolveOfficialAdvanceCashAccount() async {
     try {
-      final financeRepository = FinanceRepository();
       final generalCashAccount =
-          await financeRepository.resolveGeneralCashAccount(
-        requireReceiptEnabled: true,
-      );
+          await _generalCashAccountState.ensureLoaded();
       if (generalCashAccount == null) {
         if (mounted) {
           setState(() =>
@@ -2720,6 +2746,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       focusNodes.dispose();
     }
     salesViewModeNotifier.removeListener(_handleSalesViewModeChanged);
+    _generalCashAccountState.removeListener(_handleGeneralCashAccountChanged);
     for (final controllers in [
       quantityControllers,
       fabricCodeControllers,
@@ -3241,7 +3268,6 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     savedRequestReference = null;
     _pendingCreatePayload = null;
     _orderRequestReference = null;
-    _cashAccountId = null;
     totalAmount = paidAmount = discountAmount = remainingAmount = '0.00';
     deliveryDate = '';
     currentCustomerId = 0;

@@ -23,7 +23,10 @@ class _FakeOrderRepository extends OrderRepository {
   int? lastSettlementCashAccountId;
 
   @override
-  Future<OrderDetailsData> getDetails(int orderId) async => data;
+  Future<OrderDetailsData> getDetails(
+    int orderId, {
+    bool includeTracking = true,
+  }) async => data;
 
   @override
   Future<OrderDetails> collectCustomerPayment(

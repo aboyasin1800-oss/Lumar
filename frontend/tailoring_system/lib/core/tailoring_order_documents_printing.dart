@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -31,9 +29,13 @@ class TailoringOrderPrintData {
 class TailoringOrderDocumentsPrinting {
   const TailoringOrderDocumentsPrinting._();
 
-  static Future<TailoringOrderPrintData> load(int orderId,
-      {OrderRepository? repository}) async {
-    final data = await (repository ?? OrderRepository()).getDetails(orderId);
+  static Future<TailoringOrderPrintData> load(
+    int orderId, {
+    OrderRepository? repository,
+    bool includeTracking = true,
+  }) async {
+    final data = await (repository ?? OrderRepository())
+        .getDetails(orderId, includeTracking: includeTracking);
     if (data.order.id != orderId) {
       throw StateError('تعذر تحميل بيانات الطلب المحفوظ.');
     }
@@ -91,7 +93,7 @@ class TailoringOrderDocumentsPrinting {
   static Future<bool> printInitialReceipt(
       BuildContext context, int orderId) async {
     final stopwatch = Stopwatch()..start();
-    final data = await load(orderId);
+    final data = await load(orderId, includeTracking: false);
     debugPrint(
       '[PrintTiming] LIVE_DATA_LOAD_MS=${stopwatch.elapsedMilliseconds}',
     );
@@ -106,7 +108,7 @@ class TailoringOrderDocumentsPrinting {
   static Future<bool> printFinalInvoice(
       BuildContext context, int orderId) async {
     final stopwatch = Stopwatch()..start();
-    final data = await load(orderId);
+    final data = await load(orderId, includeTracking: false);
     if (data.order.status.toLowerCase() != 'delivered') {
       throw StateError('لا يمكن طباعة الفاتورة قبل نجاح تسليم الطلب.');
     }

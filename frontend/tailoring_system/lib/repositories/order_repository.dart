@@ -52,7 +52,10 @@ class OrderRepository {
     return jsonDecode(response.body) as OrderJson;
   }
 
-  Future<OrderDetailsData> getDetails(int orderId) async {
+  Future<OrderDetailsData> getDetails(
+    int orderId, {
+    bool includeTracking = true,
+  }) async {
     final order = OrderDetails.fromJson(await _object('/orders/$orderId'));
     final results = await Future.wait([
       _object('/customers/${order.customerId}'),
@@ -64,11 +67,15 @@ class OrderRepository {
       _list('/customers/${order.customerId}/ledger', OrderLedgerEntry.fromJson),
     ]);
     final pieces = results[2] as List<OrderPiece>;
-    final trackingLists = await Future.wait(pieces.map((piece) => _list(
-        '/production/pieces/${piece.id}/tracking',
-        OrderTrackingEvent.fromJson)));
-    final tracking = trackingLists.expand((items) => items).toList()
-      ..sort((left, right) => left.eventTime.compareTo(right.eventTime));
+    final tracking = <OrderTrackingEvent>[];
+    if (includeTracking) {
+      final trackingLists = await Future.wait(pieces.map((piece) => _list(
+          '/production/pieces/${piece.id}/tracking',
+          OrderTrackingEvent.fromJson)));
+      tracking.addAll(trackingLists.expand((items) => items));
+      tracking.sort((left, right) =>
+          left.eventTime.compareTo(right.eventTime));
+    }
     bool belongsToOrder(String reference) =>
         reference == order.number || reference.startsWith('${order.number}:');
     return OrderDetailsData(
