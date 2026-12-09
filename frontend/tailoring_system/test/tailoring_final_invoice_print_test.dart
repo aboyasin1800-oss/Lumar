@@ -35,7 +35,7 @@ const _invoiceTermsText =
 const _receiptTermsText =
     'نص شرط إيصال التفصيل القابل للتعديل من إعدادات الطباعة.\nنص إضافي للاختبار.';
 const _terms = [
-  _invoiceTermsTitle,
+  'عميلنا العزيز',
   'نص شرط الفاتورة الأول القابل للتعديل من إعدادات الطباعة.',
   'نص شرط الفاتورة الثاني القابل للتعديل.',
 ];
@@ -126,10 +126,6 @@ void main() {
     _expectInsideMargins(page);
     final split = _pageWidth / 2;
     final firstRow = _word(page, 'FAB-1000');
-    final details =
-        page.where((word) => word.size >= 10 && word.y > firstRow.y);
-    final rightColumn = details.where((word) => word.x > split);
-    final leftColumn = details.where((word) => word.bounds.right < split);
     expect(_word(page, 'ORD-730').x, lessThan(split));
     expect(_word(page, '2026/11/28').x, lessThan(split));
     expect(_word(page, '2026/12/01').x, lessThan(split));

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -2460,7 +2459,6 @@ class _MeasurementCardPdfGenerator {
     _MeasurementHeaderSettings header,
   ) async {
     final pdf = pw.Document();
-    final layout = DocumentPrintSupport.layout;
     final arabicFont = await DocumentPrintSupport.loadArabicFont();
     final headerWidget = await DocumentPrintSupport.buildHeader(
       DocumentPrintHeader(

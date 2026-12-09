@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -14,6 +15,12 @@ void main() {
       FlutterSecureStorage.setMockInitialValues({});
       await tester.binding.setSurfaceSize(const Size(1440, 960));
       addTearDown(() => tester.binding.setSurfaceSize(null));
+      if (initialIndex == 0) {
+        const pathProviderChannel = MethodChannel('plugins.flutter.io/path_provider');
+        final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(pathProviderChannel, (call) async => null);
+        addTearDown(() => messenger.setMockMethodCallHandler(pathProviderChannel, null));
+      }
       final paths = <String>[];
       final barrier = Completer<void>();
       Completer<void>? refreshBarrier;

@@ -1325,7 +1325,7 @@ class _CashAccountsScreenState extends State<CashAccountsScreen> {
 }
 
 class _FixedAssetsTab extends StatefulWidget {
-  const _FixedAssetsTab({super.key});
+  const _FixedAssetsTab();
 
   @override
   State<_FixedAssetsTab> createState() => _FixedAssetsTabState();
@@ -2326,7 +2326,7 @@ class _OperatingExpensesScreenState extends State<OperatingExpensesScreen>
 }
 
 class _EnterpriseExpensesTab extends StatefulWidget {
-  const _EnterpriseExpensesTab({super.key});
+  const _EnterpriseExpensesTab();
 
   @override
   State<_EnterpriseExpensesTab> createState() => _EnterpriseExpensesTabState();
@@ -2533,8 +2533,9 @@ class _EnterpriseExpensesTabState extends State<_EnterpriseExpensesTab> {
                         for (final line in lines) {
                           final amountText = line.amount.text.trim();
                           final detailsText = line.details.text.trim();
-                          if (amountText.isEmpty && detailsText.isEmpty)
+                          if (amountText.isEmpty && detailsText.isEmpty) {
                             continue;
+                          }
                           final amount =
                               double.tryParse(line.amount.text.trim()) ?? 0;
                           final details = line.details.text.trim();
@@ -2563,8 +2564,9 @@ class _EnterpriseExpensesTabState extends State<_EnterpriseExpensesTab> {
                         try {
                           await repository.createEnterpriseExpenses(
                               cashAccountId: 1, lines: parsed);
-                          if (dialogContext.mounted)
+                          if (dialogContext.mounted) {
                             Navigator.of(dialogContext).pop(true);
+                          }
                         } catch (error) {
                           if (dialogContext.mounted) {
                             setDialogState(() => submitting = false);
@@ -2634,8 +2636,9 @@ class _EnterpriseExpensesTabState extends State<_EnterpriseExpensesTab> {
                       firstDate: DateTime(2020),
                       lastDate: DateTime(2100),
                     );
-                    if (picked != null)
+                    if (picked != null) {
                       setDialogState(() => expenseDate = picked);
+                    }
                   },
                   icon: const Icon(Icons.calendar_month_outlined),
                   label: Text(_date.format(expenseDate)),
@@ -2671,8 +2674,9 @@ class _EnterpriseExpensesTabState extends State<_EnterpriseExpensesTab> {
                         ? null
                         : notesController.text.trim(),
                   );
-                  if (dialogContext.mounted)
+                  if (dialogContext.mounted) {
                     Navigator.of(dialogContext).pop(true);
+                  }
                 } catch (error) {
                   if (dialogContext.mounted) {
                     ScaffoldMessenger.of(dialogContext).showSnackBar(
@@ -2717,8 +2721,9 @@ class _EnterpriseExpensesTabState extends State<_EnterpriseExpensesTab> {
                   sourceOperationId: item.sourceOperationId,
                   reason: reason,
                 );
-                if (dialogContext.mounted)
+                if (dialogContext.mounted) {
                   Navigator.of(dialogContext).pop(true);
+                }
               } catch (error) {
                 if (dialogContext.mounted) {
                   ScaffoldMessenger.of(dialogContext)
@@ -2743,8 +2748,9 @@ class _EnterpriseExpensesTabState extends State<_EnterpriseExpensesTab> {
           })>(
         future: future,
         builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done)
+          if (snapshot.connectionState != ConnectionState.done) {
             return const Center(child: CircularProgressIndicator());
+          }
           if (snapshot.hasError) return _ErrorPanel(onRetry: reload);
           final data = snapshot.data!;
           final total =
@@ -2833,7 +2839,7 @@ class _EnterpriseExpensesTabState extends State<_EnterpriseExpensesTab> {
 }
 
 class _EmployeeExpenseShortcutTab extends StatefulWidget {
-  const _EmployeeExpenseShortcutTab({super.key});
+  const _EmployeeExpenseShortcutTab();
 
   @override
   State<_EmployeeExpenseShortcutTab> createState() =>
@@ -2893,13 +2899,15 @@ class _EmployeeExpenseShortcutTabState
             cashAccountId: cashId,
             notes: notes.text.trim().isEmpty ? null : notes.text.trim());
       }
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
             content: Text('تم حفظ العملية من المسار الرسمي للموظف.')));
+      }
     } catch (error) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(error.toString())));
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }

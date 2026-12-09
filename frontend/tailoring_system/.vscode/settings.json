@@ -1,4 +1,8 @@
 {
 	"dart.flutterSdkPath": "C:\\src\\flutter",
-	"cmake.sourceDirectory": "D:/YASIN/frontend/tailoring_system/windows"
+	"cmake.sourceDirectory": "D:/YASIN/frontend/tailoring_system/windows",
+	"cmake.configureSettings": {
+		"FLUTTER_TARGET_PLATFORM": "windows-x64",
+		"PDFIUM_ARCH": "x64"
+	}
 }
