@@ -59,7 +59,13 @@ public sealed class MessageWriteServiceTests
         var repo = new FakeMessageRepository();
         var store = new WhatsAppProviderIntegrationTests.MemoryProviderStore(ActiveWhatsAppProvider.Meta);
         var writer = new MessageWriteService(repo, new MessageTemplateRenderer(), providerStore: store);
-        var request = new MessageWriteRequest(7, 99, "OrderCreated", "OrderCreated", "770000000", "ORD-99", "Order", new Dictionary<string, object?>());
+        var request = new MessageWriteRequest(7, 99, "OrderCreated", "OrderCreated", "770000000", "ORD-99", "Order", new Dictionary<string, object?>
+        {
+            ["CustomerName"] = "سالم",
+            ["CustomerCode"] = "C-007",
+            ["OrderNumber"] = "ORD-99",
+            ["Amount"] = 149.99m,
+        });
         await writer.TryCreateAsync(request, default);
         var original = Assert.Single(repo.Messages);
         await using (var lease = await store.AcquireAsync(true, default)) await lease.SetAsync(ActiveWhatsAppProvider.Local, default);
@@ -521,23 +527,175 @@ public sealed class MessageWriteServiceTests
         };
     }
 
-    private static async Task<(int CustomerId, string CustomerName)?> LoadDynamicCustomerAsync(string connectionString)
+    private static async Task<(int CustomerId, string CustomerName)> CreateValidationCustomerAsync(string connectionString)
     {
+        var suffix = Guid.NewGuid().ToString("N")[..12];
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync();
         await using var command = new SqlCommand(
-            "SELECT TOP (1) CustomerID, CustomerName FROM dbo.Customers WITH (NOLOCK) WHERE CustomerName IS NOT NULL AND LTRIM(RTRIM(CustomerName)) <> '' ORDER BY CustomerID;",
+            @"INSERT INTO dbo.Customers (CustomerCode, CustomerName, PhoneNumber, IsActive, RelationshipType)
+               OUTPUT INSERTED.CustomerID
+               VALUES (@code, @name, @phone, 1, N'Family');",
             connection);
+        command.Parameters.AddWithValue("@code", $"TST-{suffix}");
+        command.Parameters.AddWithValue("@name", "عميل تحقق الرسائل " + suffix);
+        command.Parameters.AddWithValue("@phone", "770000000");
+        var customerId = Convert.ToInt32(await command.ExecuteScalarAsync());
+        return (customerId, "عميل تحقق الرسائل " + suffix);
+    }
 
-        await using var reader = await command.ExecuteReaderAsync();
-        if (!await reader.ReadAsync())
+    private sealed class CompleteMetaFixture : IAsyncDisposable
+    {
+        private readonly string connectionString;
+        public int CustomerId { get; }
+        public int LoyaltyAccountId { get; }
+        public int OrderId { get; }
+        public int OrderItemId { get; }
+        public int LoyaltyTransactionId { get; }
+        public int MessageId { get; }
+
+        public CompleteMetaFixture(string connectionString, int customerId, int loyaltyAccountId, int orderId, int orderItemId, int loyaltyTransactionId, int messageId)
         {
-            return null;
+            this.connectionString = connectionString;
+            CustomerId = customerId;
+            LoyaltyAccountId = loyaltyAccountId;
+            OrderId = orderId;
+            OrderItemId = orderItemId;
+            LoyaltyTransactionId = loyaltyTransactionId;
+            MessageId = messageId;
         }
 
-        var customerId = reader.GetInt32(reader.GetOrdinal("CustomerID"));
-        var customerName = reader.GetString(reader.GetOrdinal("CustomerName"));
-        return (customerId, customerName);
+        public async ValueTask DisposeAsync()
+        {
+            await using var connection = new SqlConnection(connectionString);
+            await connection.OpenAsync();
+            await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+            try
+            {
+                await using (var delete = new SqlCommand(@"
+                    DELETE FROM dbo.CustomerNotifications WHERE CustomerMessageID=@messageId;
+                    DELETE FROM dbo.CustomerMessages WHERE CustomerMessageID=@messageId;
+                    DELETE FROM dbo.LoyaltyTransactions WHERE LoyaltyTransactionId=@loyaltyTransactionId;
+                    DELETE FROM dbo.LoyaltyAccounts WHERE LoyaltyAccountId=@loyaltyAccountId;
+                    DELETE FROM dbo.OrderItems WHERE OrderItemID=@orderItemId;
+                    DELETE FROM dbo.Orders WHERE OrderID=@orderId;
+                    DELETE FROM dbo.Customers WHERE CustomerID=@customerId;", connection, transaction))
+                {
+                    delete.Parameters.AddWithValue("@messageId", MessageId);
+                    delete.Parameters.AddWithValue("@loyaltyTransactionId", LoyaltyTransactionId);
+                    delete.Parameters.AddWithValue("@loyaltyAccountId", LoyaltyAccountId);
+                    delete.Parameters.AddWithValue("@orderItemId", OrderItemId);
+                    delete.Parameters.AddWithValue("@orderId", OrderId);
+                    delete.Parameters.AddWithValue("@customerId", CustomerId);
+                    await delete.ExecuteNonQueryAsync();
+                }
+                await transaction.CommitAsync();
+            }
+            catch
+            {
+                await transaction.RollbackAsync();
+                throw;
+            }
+        }
+    }
+
+    private static async Task<CompleteMetaFixture> CreateCompleteMetaFixtureAsync(string connectionString)
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..12];
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        int customerId;
+        int loyaltyAccountId;
+        int orderId;
+        int orderItemId;
+        int loyaltyTransactionId;
+        try
+        {
+            await using (var insertCustomer = new SqlCommand(@"
+                INSERT INTO dbo.Customers (CustomerCode, CustomerName, PhoneNumber, TotalPoints, TotalPieces, TotalDebts, IsActive)
+                OUTPUT INSERTED.CustomerID
+                VALUES (@code, @name, @phone, 12, 0, 0, 1);", connection, transaction))
+            {
+                insertCustomer.Parameters.AddWithValue("@code", $"META-{suffix}");
+                insertCustomer.Parameters.AddWithValue("@name", "عميل تحقق رسمي " + suffix);
+                insertCustomer.Parameters.AddWithValue("@phone", "770000000");
+                customerId = Convert.ToInt32(await insertCustomer.ExecuteScalarAsync());
+            }
+
+            await using (var insertAccount = new SqlCommand(@"
+                INSERT INTO dbo.LoyaltyAccounts
+                    (CustomerId, CurrentPoints, LifetimeEarnedPoints, LifetimeRedeemedPoints, PendingExpirePoints, VipLevelId,
+                     CreatedAt, UpdatedAt, LoyaltyAccountStatus, VipDirectReferralCount, VipOwnOrderCount,
+                     VipNetworkOrderCount, VipNetworkSize, VipNetworkMaxDepth, VipLevelScore, VipLevelReason, VipLevelEvaluatedAtUtc)
+                OUTPUT INSERTED.LoyaltyAccountId
+                VALUES (@customerId, 12, 12, 0, 0, NULL, SYSUTCDATETIME(), SYSUTCDATETIME(), N'Active',
+                        0, 1, 0, 0, 0, 0, NULL, NULL);", connection, transaction))
+            {
+                insertAccount.Parameters.AddWithValue("@customerId", customerId);
+                loyaltyAccountId = Convert.ToInt32(await insertAccount.ExecuteScalarAsync());
+            }
+
+            await using (var insertOrder = new SqlCommand(@"
+                INSERT INTO dbo.Orders
+                    (OrderNumber, CustomerID, OrderDate, DeliveryDate, TotalAmount, DiscountAmount, PaidAmount, RemainingAmount,
+                     UrgencyStatus, OrderStatus, CreatedDate, SaleCategory, RevenueRecognized, RevenueRecognizedAt, RevenueReversalCreated)
+                OUTPUT INSERTED.OrderID
+                VALUES (@orderNumber, @customerId, SYSUTCDATETIME(), SYSUTCDATETIME(), 250.50, 0, 100, 150.50,
+                        N'Normal', N'ReadyForDelivery', SYSUTCDATETIME(), N'TailoringOrder', 1, NULL, 0);", connection, transaction))
+            {
+                insertOrder.Parameters.AddWithValue("@orderNumber", $"META-{suffix}");
+                insertOrder.Parameters.AddWithValue("@customerId", customerId);
+                orderId = Convert.ToInt32(await insertOrder.ExecuteScalarAsync());
+            }
+
+            await using (var insertItem = new SqlCommand(@"
+                INSERT INTO dbo.OrderItems
+                    (OrderID, PieceType, Quantity, MeasurementSnapshot, TrackingCode, PieceStatus, CreatedDate)
+                OUTPUT INSERTED.OrderItemID
+                VALUES (@orderId, N'قميص', 1, N'{}', @trackingCode, N'New', SYSUTCDATETIME());", connection, transaction))
+            {
+                insertItem.Parameters.AddWithValue("@orderId", orderId);
+                insertItem.Parameters.AddWithValue("@trackingCode", $"META-Piece-{suffix}");
+                orderItemId = Convert.ToInt32(await insertItem.ExecuteScalarAsync());
+            }
+
+            await using (var insertTransaction = new SqlCommand(@"
+                INSERT INTO dbo.LoyaltyTransactions
+                    (LoyaltyAccountId, CustomerId, OrderId, RewardId, TransactionType, Points, BalanceBefore, BalanceAfter, Source, Notes, CreatedAt)
+                OUTPUT INSERTED.LoyaltyTransactionId
+                VALUES (@loyaltyAccountId, @customerId, @orderId, NULL, N'Earn', 12, 0, 12, N'PiecePurchase', N'Validation fixture', SYSUTCDATETIME());", connection, transaction))
+            {
+                insertTransaction.Parameters.AddWithValue("@loyaltyAccountId", loyaltyAccountId);
+                insertTransaction.Parameters.AddWithValue("@customerId", customerId);
+                insertTransaction.Parameters.AddWithValue("@orderId", orderId);
+                loyaltyTransactionId = Convert.ToInt32(await insertTransaction.ExecuteScalarAsync());
+            }
+
+            await transaction.CommitAsync();
+        }
+        catch
+        {
+            await transaction.RollbackAsync();
+            throw;
+        }
+
+        var messageId = await SeedQueuedMessageAsync(
+            connectionString,
+            $"ValidationWhatsApp-{suffix}",
+            $"CompleteMeta-{suffix}",
+            deliveryStatus: "Pending",
+            attemptCount: 0,
+            processingAtUtc: null,
+            failureReason: null,
+            providerMessageId: null,
+            isRetryable: true,
+            customerIdOverride: customerId,
+            orderIdOverride: orderId,
+            eventTypeOverride: "OrderCreated",
+            templateKeyOverride: "lumar_order_created");
+
+        return new CompleteMetaFixture(connectionString, customerId, loyaltyAccountId, orderId, orderItemId, loyaltyTransactionId, messageId);
     }
 
     private static async Task<string?> LoadCustomerNameAsync(string connectionString, int customerId)
@@ -626,7 +784,7 @@ public sealed class MessageWriteServiceTests
             new ReadOnlySqlConnectionFactory(Options.Create(new DatabaseOptions { ConnectionString = connectionString })),
             new OperationalSqlConnectionFactory(Options.Create(new DatabaseOptions { ConnectionString = connectionString })));
 
-        var selectedCustomer = await LoadDynamicCustomerAsync(connectionString) ?? throw new InvalidOperationException("No valid customer record available for validation.");
+        var selectedCustomer = await CreateValidationCustomerAsync(connectionString);
         var orderNumber = $"ORD-CLAIM-{Guid.NewGuid():N}";
         var totalAmount = 2489.50m;
         var orderId = await InsertValidationOrderAsync(connectionString, selectedCustomer.CustomerId, orderNumber, totalAmount);
@@ -680,9 +838,10 @@ public sealed class MessageWriteServiceTests
         {
             await using var cleanup = new SqlConnection(connectionString);
             await cleanup.OpenAsync();
-            await using var delete = new SqlCommand("DELETE FROM dbo.CustomerNotifications WHERE CustomerMessageID = @messageId; DELETE FROM dbo.CustomerMessages WHERE CustomerMessageID = @messageId; DELETE FROM dbo.Orders WHERE OrderID = @orderId;", cleanup);
+            await using var delete = new SqlCommand("DELETE FROM dbo.CustomerNotifications WHERE CustomerMessageID = @messageId; DELETE FROM dbo.CustomerMessages WHERE CustomerMessageID = @messageId; DELETE FROM dbo.Orders WHERE OrderID = @orderId; DELETE FROM dbo.Customers WHERE CustomerID = @customerId;", cleanup);
             delete.Parameters.AddWithValue("@messageId", messageId ?? 0);
             delete.Parameters.AddWithValue("@orderId", orderId);
+            delete.Parameters.AddWithValue("@customerId", selectedCustomer.CustomerId);
             await delete.ExecuteNonQueryAsync();
         }
     }
@@ -695,6 +854,7 @@ public sealed class MessageWriteServiceTests
             ?? throw new InvalidOperationException("Lumar__ConnectionString is required.");
         var builder = new SqlConnectionStringBuilder(connectionString);
         Assert.Equal("LUMAR_ERP_ES_VALIDATION", builder.InitialCatalog);
+        await using var fixture = await CreateCompleteMetaFixtureAsync(connectionString);
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync();
         const string sql = @"
@@ -708,13 +868,15 @@ public sealed class MessageWriteServiceTests
             JOIN dbo.Orders orders ON orders.OrderID = message.OrderID
             JOIN dbo.Customers customer ON customer.CustomerID = message.CustomerID
             JOIN dbo.LoyaltyAccounts account ON account.CustomerId = orders.CustomerID
-            WHERE message.EventType = N'OrderCreated' AND message.CustomerID = orders.CustomerID
+            WHERE message.CustomerMessageID = @messageId
+              AND message.EventType = N'OrderCreated' AND message.CustomerID = orders.CustomerID
               AND orders.DeliveryDate IS NOT NULL AND customer.CustomerCode IS NOT NULL
               AND EXISTS (SELECT 1 FROM dbo.OrderItems WHERE OrderID = orders.OrderID)
               AND EXISTS (SELECT 1 FROM dbo.LoyaltyTransactions WHERE OrderId = orders.OrderID
                           AND CustomerId = orders.CustomerID AND Source = N'PiecePurchase' AND TransactionType = N'Earn')
             ORDER BY message.CustomerMessageID DESC;";
         await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@messageId", fixture.MessageId);
         await using var reader = await command.ExecuteReaderAsync();
         Assert.True(await reader.ReadAsync(), "A complete official order is required for this read-only verification.");
         var messageId = reader.GetInt32(0);
@@ -1019,7 +1181,7 @@ public sealed class MessageWriteServiceTests
         var renderedBody = $"🎉 عرض خاص من مؤسسة لومــــــVIPـــــار\n\n{rawCampaignText}\n\nمؤسسة لومــــــVIPـــــار\n❤️ نتمنى لك يوماً مليئاً بالفرح والنجاح.";
         var idempotencyKey = $"manual-raw-text-{unique}";
 
-        var selectedCustomer = await LoadDynamicCustomerAsync(connectionString) ?? throw new InvalidOperationException("No valid customer record available for validation.");
+        var selectedCustomer = await CreateValidationCustomerAsync(connectionString);
         var created = await repo.CreateCustomerMessageAndNotificationAsync(
             selectedCustomer.CustomerId,
             null,
@@ -1052,8 +1214,9 @@ public sealed class MessageWriteServiceTests
 
         await using var cleanup = new SqlConnection(connectionString);
         await cleanup.OpenAsync();
-        await using var delete = new SqlCommand("DELETE FROM dbo.CustomerNotifications WHERE CustomerMessageID = @messageId; DELETE FROM dbo.CustomerMessages WHERE CustomerMessageID = @messageId;", cleanup);
+        await using var delete = new SqlCommand("DELETE FROM dbo.CustomerNotifications WHERE CustomerMessageID = @messageId; DELETE FROM dbo.CustomerMessages WHERE CustomerMessageID = @messageId; DELETE FROM dbo.Customers WHERE CustomerID = @customerId;", cleanup);
         delete.Parameters.AddWithValue("@messageId", created.MessageId ?? 0);
+        delete.Parameters.AddWithValue("@customerId", selectedCustomer.CustomerId);
         await delete.ExecuteNonQueryAsync();
     }
 
@@ -1071,7 +1234,7 @@ public sealed class MessageWriteServiceTests
             new ReadOnlySqlConnectionFactory(Options.Create(new DatabaseOptions { ConnectionString = connectionString })),
             new OperationalSqlConnectionFactory(Options.Create(new DatabaseOptions { ConnectionString = connectionString })));
 
-        var selectedCustomer = await LoadDynamicCustomerAsync(connectionString) ?? throw new InvalidOperationException("No valid customer record available for validation.");
+        var selectedCustomer = await CreateValidationCustomerAsync(connectionString);
         var invalidBody = "الاختبار المئة ولم ينجح";
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => repo.CreateCustomerMessageAndNotificationAsync(
@@ -1091,6 +1254,12 @@ public sealed class MessageWriteServiceTests
             c: CancellationToken.None));
 
         Assert.Contains("RawCampaignText", ex.Message, StringComparison.OrdinalIgnoreCase);
+
+        await using var cleanup = new SqlConnection(connectionString);
+        await cleanup.OpenAsync();
+        await using var delete = new SqlCommand("DELETE FROM dbo.Customers WHERE CustomerID = @customerId;", cleanup);
+        delete.Parameters.AddWithValue("@customerId", selectedCustomer.CustomerId);
+        await delete.ExecuteNonQueryAsync();
     }
 
     [Fact]
@@ -1113,7 +1282,7 @@ public sealed class MessageWriteServiceTests
         var imageUrl = $"https://example.com/{unique}.png";
         var idempotencyKey = $"manual-context-{unique}";
 
-        var selectedCustomer = await LoadDynamicCustomerAsync(connectionString) ?? throw new InvalidOperationException("No valid customer record available for validation.");
+        var selectedCustomer = await CreateValidationCustomerAsync(connectionString);
         Assert.False(string.IsNullOrWhiteSpace(selectedCustomer.CustomerName));
 
         var created = await repo.CreateCustomerMessageAndNotificationAsync(
@@ -1179,8 +1348,9 @@ public sealed class MessageWriteServiceTests
         {
             await using var cleanup = new SqlConnection(connectionString);
             await cleanup.OpenAsync();
-            await using var delete = new SqlCommand("DELETE FROM dbo.CustomerNotifications WHERE CustomerMessageID = @messageId; DELETE FROM dbo.CustomerMessages WHERE CustomerMessageID = @messageId;", cleanup);
+            await using var delete = new SqlCommand("DELETE FROM dbo.CustomerNotifications WHERE CustomerMessageID = @messageId; DELETE FROM dbo.CustomerMessages WHERE CustomerMessageID = @messageId; DELETE FROM dbo.Customers WHERE CustomerID = @customerId;", cleanup);
             delete.Parameters.AddWithValue("@messageId", created.MessageId ?? 0);
+            delete.Parameters.AddWithValue("@customerId", selectedCustomer.CustomerId);
             await delete.ExecuteNonQueryAsync();
         }
     }
@@ -2012,6 +2182,13 @@ public sealed class MessageWriteServiceTests
                 ["OrderNumber"] = "ORD-42",
                 ["OrderId"] = 42,
                 ["PointsEarned"] = 10m,
+                ["ReferralPointsEarned"] = 10m,
+                ["ReferrerCustomerId"] = 52,
+                ["ReferrerName"] = "محمود",
+                ["ReferrerCode"] = "R-9001",
+                ["ReferrerPhoneNumber"] = "770000000",
+                ["CustomerPhoneNumber"] = "770000000",
+                ["ReferrerPointsBalance"] = 610m,
             }), CancellationToken.None);
 
         var rewardB = await service.TryCreateAsync(new MessageWriteRequest(
@@ -2028,6 +2205,13 @@ public sealed class MessageWriteServiceTests
                 ["OrderNumber"] = "ORD-42",
                 ["OrderId"] = 42,
                 ["PointsEarned"] = 12m,
+                ["ReferralPointsEarned"] = 12m,
+                ["ReferrerCustomerId"] = 52,
+                ["ReferrerName"] = "محمود",
+                ["ReferrerCode"] = "R-9001",
+                ["ReferrerPhoneNumber"] = "770000000",
+                ["CustomerPhoneNumber"] = "770000000",
+                ["ReferrerPointsBalance"] = 622m,
             }), CancellationToken.None);
 
         var repeatedA = await service.TryCreateAsync(new MessageWriteRequest(
@@ -2044,6 +2228,13 @@ public sealed class MessageWriteServiceTests
                 ["OrderNumber"] = "ORD-42",
                 ["OrderId"] = 42,
                 ["PointsEarned"] = 10m,
+                ["ReferralPointsEarned"] = 10m,
+                ["ReferrerCustomerId"] = 52,
+                ["ReferrerName"] = "محمود",
+                ["ReferrerCode"] = "R-9001",
+                ["ReferrerPhoneNumber"] = "770000000",
+                ["CustomerPhoneNumber"] = "770000000",
+                ["ReferrerPointsBalance"] = 610m,
             }), CancellationToken.None);
 
         Assert.True(rewardA.Created);
@@ -3468,22 +3659,27 @@ public sealed class MessageWriteServiceTests
         DateTime? processingAtUtc = null,
         string? failureReason = "Transient failure",
         string? providerMessageId = null,
-        bool isRetryable = true)
+        bool isRetryable = true,
+        int? customerIdOverride = null,
+        int? orderIdOverride = null,
+        string? eventTypeOverride = null,
+        string? templateKeyOverride = null)
     {
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync();
         await using var command = new SqlCommand(@"
             INSERT INTO dbo.CustomerMessages (
-                CustomerID, EventType, TemplateKey, Channel, Title, Body, DeliveryStatus,
+                CustomerID, OrderID, EventType, TemplateKey, Channel, Title, Body, DeliveryStatus,
                 CreatedAtUtc, AttemptCount, ProcessingAtUtc, FailureReason, ProviderMessageId,
                 PhoneNumber, ReferenceID, ReferenceType, IdempotencyKey, IsRetryable)
             OUTPUT INSERTED.CustomerMessageID
-            VALUES (@customerId, @eventType, @templateKey, @channel, @title, @body, @deliveryStatus,
+            VALUES (@customerId, @orderId, @eventType, @templateKey, @channel, @title, @body, @deliveryStatus,
                     SYSUTCDATETIME(), @attemptCount, @processingAtUtc, @failureReason, @providerMessageId,
                     @phoneNumber, @referenceId, @referenceType, @idempotencyKey, @isRetryable);", connection);
-        command.Parameters.AddWithValue("@customerId", 101);
-        command.Parameters.AddWithValue("@eventType", "ValidationConcurrentClaim");
-        command.Parameters.AddWithValue("@templateKey", "ValidationCustomerProjection");
+        command.Parameters.AddWithValue("@customerId", customerIdOverride ?? 101);
+        command.Parameters.AddWithValue("@orderId", (object?)orderIdOverride ?? DBNull.Value);
+        command.Parameters.AddWithValue("@eventType", eventTypeOverride ?? "ValidationConcurrentClaim");
+        command.Parameters.AddWithValue("@templateKey", templateKeyOverride ?? "ValidationCustomerProjection");
         command.Parameters.AddWithValue("@channel", channel);
         command.Parameters.AddWithValue("@title", "Validation title " + uniqueSuffix);
         command.Parameters.AddWithValue("@body", "Validation body " + uniqueSuffix);
@@ -3704,7 +3900,24 @@ public sealed class MessageWriteServiceTests
         public Task<IReadOnlyList<SentMessageDto>> GetSentAsync(CancellationToken c) => Task.FromResult<IReadOnlyList<SentMessageDto>>(Array.Empty<SentMessageDto>());
         public Task<IReadOnlyList<SentLogDto>> GetSentLogAsync(CancellationToken c) => Task.FromResult<IReadOnlyList<SentLogDto>>(Array.Empty<SentLogDto>());
         public Task<MessageTemplateRecord?> GetActiveTemplateAsync(string templateKey, CancellationToken c)
-            => TemplateExists ? Task.FromResult<MessageTemplateRecord?>(new MessageTemplateRecord(1, templateKey, "إنشاء الطلب", "InApp", "مرحباً {{CustomerName}}، تم إنشاء الطلب رقم {{OrderNumber}} بقيمة {{Amount}} ريال.")) : Task.FromResult<MessageTemplateRecord?>(null);
+        {
+            if (!TemplateExists)
+                return Task.FromResult<MessageTemplateRecord?>(null);
+
+            var normalizedTemplateKey = templateKey?.Trim() ?? string.Empty;
+            var (title, body) = normalizedTemplateKey.ToLowerInvariant() switch
+            {
+                "general-campaign-smart" => ("حملة تجريبية", "مرحباً {{CustomerName}}، {{CampaignText}}"),
+                "order-created-customer-smart" or "ordercreated" or "order-created" or "ordercreated" => ("إنشاء الطلب", "مرحباً {{CustomerName}}، تم إنشاء الطلب رقم {{OrderNumber}} بقيمة {{Amount}} ريال."),
+                "order-ready" or "ready" => ("الطلب جاهز", "مرحباً {{CustomerName}}، طلبك رقم {{OrderNumber}} جاهز للاستلام."),
+                "order-delivered" or "delivery" => ("تم تسليم الطلب", "مرحباً {{CustomerName}}، تم تسليم الطلب رقم {{OrderNumber}}."),
+                "referrer-points-earned-smart" or "referralpointsearned" or "referral-points-earned" => ("نقاط الإحالة", "مرحباً {{ReferrerName}}، حصلت على {{ReferralPointsEarned}} نقطة؛ رصيدك هو {{ReferrerPointsBalance}}."),
+                "order-referrer-combined-smart" => ("تأكيد الطلب والإحالة", "مرحباً {{CustomerName}}، تم إنشاء الطلب رقم {{OrderNumber}}، والمعرّف {{ReferrerName}} حصل على {{ReferralPointsEarned}} نقطة."),
+                _ => ("إنشاء الطلب", "مرحباً {{CustomerName}}، تم إنشاء الطلب رقم {{OrderNumber}} بقيمة {{Amount}} ريال."),
+            };
+
+            return Task.FromResult<MessageTemplateRecord?>(new MessageTemplateRecord(1, normalizedTemplateKey, title, "InApp", body));
+        }
 
         public Task<bool> HasProcessedAsync(string idempotencyKey, CancellationToken c) => Task.FromResult(ProcessedKeys.Contains(idempotencyKey));
 
