@@ -1,4 +1,3 @@
-import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -142,10 +141,147 @@ class _SupplierDetailsScreenState extends State<_SupplierDetailsScreen>
   }
 }
 
+typedef _SupplierFieldBuilder = Widget Function(
+  TextEditingController controller,
+  String label, {
+  bool required,
+  bool number,
+  bool email,
+  bool autofocus,
+  bool last,
+  int? maxLength,
+  VoidCallback? onSubmitted,
+});
+
+class _SupplierCreateResult {
+  const _SupplierCreateResult({
+    required this.code,
+    required this.name,
+    required this.phone,
+    required this.email,
+    required this.address,
+  });
+
+  final String code;
+  final String name;
+  final String? phone;
+  final String? email;
+  final String? address;
+}
+
+class _SupplierCreateDialog extends StatefulWidget {
+  const _SupplierCreateDialog({
+    required this.fieldBuilder,
+    required this.onSave,
+  });
+
+  final _SupplierFieldBuilder fieldBuilder;
+  final void Function(_SupplierCreateResult result) onSave;
+
+  @override
+  State<_SupplierCreateDialog> createState() => _SupplierCreateDialogState();
+}
+
+class _SupplierCreateDialogState extends State<_SupplierCreateDialog> {
+  final formKey = GlobalKey<FormState>();
+  final code = TextEditingController();
+  final name = TextEditingController();
+  final phone = TextEditingController();
+  final email = TextEditingController();
+  final address = TextEditingController();
+
+  @override
+  void dispose() {
+    code.dispose();
+    name.dispose();
+    phone.dispose();
+    email.dispose();
+    address.dispose();
+    super.dispose();
+  }
+
+  String? _nullable(String value) {
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  void _save() {
+    if (formKey.currentState?.validate() != true) return;
+    widget.onSave(_SupplierCreateResult(
+      code: code.text.trim(),
+      name: name.text.trim(),
+      phone: _nullable(phone.text),
+      email: _nullable(email.text),
+      address: _nullable(address.text),
+    ));
+    Navigator.pop(context, true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('إضافة مورد'),
+      content: SizedBox(
+        width: 480,
+        child: Form(
+          key: formKey,
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              widget.fieldBuilder(
+                code,
+                'رمز المورد',
+                required: true,
+                autofocus: true,
+                maxLength: 50,
+              ),
+              widget.fieldBuilder(
+                name,
+                'اسم المورد',
+                required: true,
+                maxLength: 200,
+              ),
+              widget.fieldBuilder(phone, 'رقم الهاتف', maxLength: 50),
+              widget.fieldBuilder(
+                email,
+                'البريد الإلكتروني',
+                email: true,
+                maxLength: 200,
+              ),
+              widget.fieldBuilder(
+                address,
+                'العنوان',
+                last: true,
+                maxLength: 500,
+                onSubmitted: _save,
+              ),
+            ]),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('إلغاء'),
+        ),
+        FilledButton.icon(
+          onPressed: _save,
+          icon: const Icon(Icons.save),
+          label: const Text('حفظ المورد'),
+        ),
+      ],
+    );
+  }
+}
+
 class SupplierPurchasingOperationsScreen extends StatefulWidget {
-  const SupplierPurchasingOperationsScreen({super.key, required this.auth});
+  const SupplierPurchasingOperationsScreen({
+    super.key,
+    required this.auth,
+    this.repository,
+  });
 
   final AuthState auth;
+  final SupplierPurchasingRepository? repository;
 
   static double? parseOptionalDecimal(String value) {
     final trimmed = value.trim();
@@ -210,8 +346,6 @@ class _SupplierPurchasingOperationsScreenState
   final _date = DateFormat('dd/MM/yyyy');
   bool _loading = true;
   bool _busy = false;
-  bool _testModeActive = false;
-  Timer? _testModeTimer;
   String? _error;
   final Set<int> _loadedTabs = <int>{};
   List<SupplierPurchasingSupplier> _suppliers = const [];
@@ -223,20 +357,10 @@ class _SupplierPurchasingOperationsScreenState
   String _supplierQuery = '';
   int? _selectedSupplierId;
 
-  AuthUser? get _user => widget.auth.user;
-  String get _normalizedRole =>
-      (_user?.role ?? '').trim().split(RegExp(r'\s+')).join(' ').toLowerCase();
-  bool get _isAdministrator => _normalizedRole == 'system administrator';
-  bool get _isFinancialManager =>
-      _normalizedRole == 'authorized financial manager';
-  bool get _canFinancial =>
-      _testModeActive || _isAdministrator || _isFinancialManager;
-  bool get _canReceive => _testModeActive || _isAdministrator;
-  bool get _canReverse =>
-      _testModeActive || _isAdministrator || _isFinancialManager;
-  bool get _canManageSuppliers => _testModeActive || _isAdministrator;
-  bool get _canMatch =>
-      _testModeActive || _isAdministrator || _isFinancialManager;
+  bool get _isAuthenticated => widget.auth.signedIn;
+  bool get _canFinancial => _isAuthenticated;
+  bool get _canReverse => _isAuthenticated;
+  bool get _canMatch => _isAuthenticated;
 
   @override
   void initState() {
@@ -244,7 +368,7 @@ class _SupplierPurchasingOperationsScreenState
     _tabs = TabController(length: 5, vsync: this);
     _tabs.addListener(_onTabChanged);
     _api = AuthenticatedApiClient(auth: widget.auth);
-    _repository = SupplierPurchasingRepository(_api);
+    _repository = widget.repository ?? SupplierPurchasingRepository(_api);
     WidgetsBinding.instance
         .addPostFrameCallback((_) => _loadTab(0, force: true));
   }
@@ -252,34 +376,8 @@ class _SupplierPurchasingOperationsScreenState
   @override
   void dispose() {
     _tabs.removeListener(_onTabChanged);
-    _testModeTimer?.cancel();
     _tabs.dispose();
     super.dispose();
-  }
-
-  Future<void> _activateTestMode() async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      final expiresAt = await _api.activateEs7OperationalTestMode();
-      if (!mounted) return;
-      _testModeTimer?.cancel();
-      setState(() => _testModeActive = true);
-      final remaining = expiresAt.difference(DateTime.now().toUtc());
-      _testModeTimer =
-          Timer(remaining.isNegative ? Duration.zero : remaining, () {
-        if (mounted) setState(() => _testModeActive = false);
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تم تفعيل وضع التنفيذ والاختبار مؤقتًا.')),
-      );
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error.toString())));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
   }
 
   Future<void> _load() async {
@@ -408,12 +506,6 @@ class _SupplierPurchasingOperationsScreenState
       appBar: AppBar(
         title: const Text('الموردون والمشتريات'),
         actions: [
-          TextButton.icon(
-              onPressed: _busy || _testModeActive ? null : _activateTestMode,
-              icon:
-                  Icon(_testModeActive ? Icons.lock_open : Icons.lock_outline),
-              label: Text(
-                  _testModeActive ? 'وضع التنفيذ مفعل' : 'تفعيل وضع التنفيذ')),
           IconButton(
               onPressed: _loading ? null : _load,
               tooltip: 'تحديث البيانات',
@@ -472,13 +564,12 @@ class _SupplierPurchasingOperationsScreenState
               onChanged: (value) => setState(() => _supplierQuery = value),
             ),
           ),
-          if (_canManageSuppliers) ...[
-            const SizedBox(width: 12),
-            FilledButton.icon(
-                onPressed: _busy ? null : _createSupplier,
-                icon: const Icon(Icons.person_add_alt_1),
-                label: const Text('إضافة مورد'))
-          ]
+          const SizedBox(width: 12),
+          FilledButton.icon(
+            onPressed: _busy ? null : _createSupplier,
+            icon: const Icon(Icons.person_add_alt_1),
+            label: const Text('إضافة مورد'),
+          ),
         ]),
       ),
       Expanded(
@@ -516,8 +607,7 @@ class _SupplierPurchasingOperationsScreenState
 
   Widget _invoicesView() => Column(
         children: [
-          if (_canFinancial)
-            _ActionBar(
+          _ActionBar(
                 label: 'فاتورة مورد جديدة',
                 icon: Icons.add,
                 onPressed: _busy ? null : _createInvoice),
@@ -549,8 +639,7 @@ class _SupplierPurchasingOperationsScreenState
 
   Widget _paymentsView() => Column(
         children: [
-          if (_canFinancial)
-            _ActionBar(
+          _ActionBar(
                 label: 'دفعة مورد جديدة',
                 icon: Icons.add,
                 onPressed: _busy ? null : _createPayment),
@@ -587,8 +676,7 @@ class _SupplierPurchasingOperationsScreenState
 
   Widget _receiptsView() => Column(
         children: [
-          if (_canReceive)
-            _ActionBar(
+          _ActionBar(
                 label: 'استلام بضاعة جديد',
                 icon: Icons.add,
                 onPressed: _busy ? null : _createReceipt),
@@ -635,66 +723,28 @@ class _SupplierPurchasingOperationsScreenState
   }
 
   Future<void> _createSupplier() async {
-    final formKey = GlobalKey<FormState>();
-    final code = TextEditingController();
-    final name = TextEditingController();
-    final phone = TextEditingController();
-    final email = TextEditingController();
-    final address = TextEditingController();
+    _SupplierCreateResult? result;
     final save = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('إضافة مورد'),
-        content: SizedBox(
-          width: 480,
-          child: Form(
-            key: formKey,
-            child: SingleChildScrollView(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                _field(code, 'رمز المورد',
-                    required: true, autofocus: true, maxLength: 50),
-                _field(name, 'اسم المورد', required: true, maxLength: 200),
-                _field(phone, 'رقم الهاتف', maxLength: 50),
-                _field(email, 'البريد الإلكتروني', email: true, maxLength: 200),
-                _field(address, 'العنوان', last: true, maxLength: 500,
-                    onSubmitted: () {
-                  if (formKey.currentState!.validate()) {
-                    Navigator.pop(dialogContext, true);
-                  }
-                }),
-              ]),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('إلغاء')),
-          FilledButton.icon(
-              onPressed: () {
-                if (formKey.currentState!.validate()) {
-                  Navigator.pop(dialogContext, true);
-                }
-              },
-              icon: const Icon(Icons.save),
-              label: const Text('حفظ المورد'))
-        ],
+      builder: (_) => _SupplierCreateDialog(
+        fieldBuilder: _field,
+        onSave: (value) => result = value,
       ),
     );
-    if (save == true) {
-      await _run(() async {
-        await _repository.createSupplier(
-            code: code.text.trim(),
-            name: name.text.trim(),
-            phone: _nullable(phone.text),
-            email: _nullable(email.text),
-            address: _nullable(address.text));
-        _loadedTabs.remove(0);
-      }, success: 'تم إنشاء المورد وتحديث القائمة.');
-    }
-    for (final controller in [code, name, phone, email, address]) {
-      controller.dispose();
-    }
+
+    if (save != true) return;
+    final savedResult = result;
+    if (savedResult == null) return;
+
+    await _run(() async {
+      await _repository.createSupplier(
+          code: savedResult.code,
+          name: savedResult.name,
+          phone: savedResult.phone,
+          email: savedResult.email,
+          address: savedResult.address);
+      _loadedTabs.remove(0);
+    }, success: 'تم إنشاء المورد وتحديث القائمة.');
   }
 
   Future<void> _createInvoice() async {

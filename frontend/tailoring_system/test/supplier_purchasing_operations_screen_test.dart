@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tailoring_system/core/authenticated_api_client.dart';
+import 'package:tailoring_system/models/supplier_purchasing_models.dart';
+import 'package:tailoring_system/repositories/supplier_purchasing_repository.dart';
 import 'package:tailoring_system/screens/supplier_purchasing_operations_screen.dart';
 import 'package:tailoring_system/services/auth_state.dart';
 
@@ -223,7 +226,72 @@ class _InvoiceSaveProbeState extends State<_InvoiceSaveProbe> {
   }
 }
 
+class _FakeSupplierPurchasingRepository
+    extends SupplierPurchasingRepository {
+  _FakeSupplierPurchasingRepository()
+      : super(AuthenticatedApiClient(auth: AuthState(baseUrl: 'http://127.0.0.1:1')));
+
+  int createSupplierCalls = 0;
+
+  @override
+  Future<List<SupplierPurchasingSupplier>> getSuppliers() async => const [];
+
+  @override
+  Future<SupplierPurchasingSupplier> createSupplier({
+    required String code,
+    required String name,
+    String? phone,
+    String? email,
+    String? address,
+  }) async {
+    createSupplierCalls++;
+    return SupplierPurchasingSupplier(
+      id: 9001,
+      code: code,
+      name: name,
+      phone: phone,
+      email: email,
+    );
+  }
+}
+
 void main() {
+  testWidgets('supplier operations no test mode button and admin operations remain available', (tester) async {
+    final auth = AuthState(baseUrl: 'http://127.0.0.1:1')
+      ..initialized = true
+      ..user = const AuthUser(
+        userId: 1,
+        username: 'admin',
+        fullName: 'مدير الاختبار',
+        isActive: true,
+        role: 'System Administrator',
+        accountType: 'Employee',
+      );
+    final repository = _FakeSupplierPurchasingRepository();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SupplierPurchasingOperationsScreen(
+          auth: auth,
+          repository: repository,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('تفعيل وضع التنفيذ'), findsNothing);
+    expect(find.text('وضع التنفيذ مفعل'), findsNothing);
+    expect(find.text('إضافة مورد'), findsOneWidget);
+    expect(find.text('أوامر الشراء'), findsOneWidget);
+    expect(find.text('الفواتير'), findsOneWidget);
+    expect(find.text('الدفعات'), findsOneWidget);
+    expect(find.text('الاستلام'), findsOneWidget);
+
+    expect(find.text('فاتورة مورد جديدة'), findsNothing);
+    expect(find.text('دفعة مورد جديدة'), findsNothing);
+    expect(find.text('استلام بضاعة جديد'), findsNothing);
+  });
+
   testWidgets('supplier purchasing operations screen renders and handles load failure without crashing', (tester) async {
     final auth = AuthState(baseUrl: 'http://127.0.0.1:1');
 
@@ -236,6 +304,96 @@ void main() {
     await tester.pumpAndSettle(const Duration(milliseconds: 400));
 
     expect(find.text('الموردون والمشتريات'), findsOneWidget);
+  });
+
+  testWidgets('adding supplier cancel direct and with data creates no supplier and keeps screen stable', (tester) async {
+    final auth = AuthState(baseUrl: 'http://127.0.0.1:1')
+      ..initialized = true
+      ..user = const AuthUser(
+        userId: 1,
+        username: 'admin',
+        fullName: 'مدير الاختبار',
+        isActive: true,
+        role: 'System Administrator',
+        accountType: 'Employee',
+      );
+    final repository = _FakeSupplierPurchasingRepository();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SupplierPurchasingOperationsScreen(
+          auth: auth,
+          repository: repository,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('إضافة مورد'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('إلغاء'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('إضافة مورد'), findsOneWidget);
+    expect(repository.createSupplierCalls, 0);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('إضافة مورد'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byType(TextFormField).at(0),
+      'SUP-CANCEL',
+    );
+    await tester.enterText(
+      find.byType(TextFormField).at(1),
+      'مورد ملغى',
+    );
+    await tester.tap(find.text('إلغاء'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('إضافة مورد'), findsOneWidget);
+    expect(repository.createSupplierCalls, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('adding supplier valid save still creates supplier once', (tester) async {
+    final auth = AuthState(baseUrl: 'http://127.0.0.1:1')
+      ..initialized = true
+      ..user = const AuthUser(
+        userId: 1,
+        username: 'admin',
+        fullName: 'مدير الاختبار',
+        isActive: true,
+        role: 'System Administrator',
+        accountType: 'Employee',
+      );
+    final repository = _FakeSupplierPurchasingRepository();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SupplierPurchasingOperationsScreen(
+          auth: auth,
+          repository: repository,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('إضافة مورد'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byType(TextFormField).at(0),
+      'SUP-SAVE',
+    );
+    await tester.enterText(
+      find.byType(TextFormField).at(1),
+      'مورد محفوظ',
+    );
+    await tester.tap(find.text('حفظ المورد'));
+    await tester.pumpAndSettle();
+
+    expect(repository.createSupplierCalls, 1);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('removing a dialog row should not dispose active text controllers while the dialog is still mounted', (tester) async {
