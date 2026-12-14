@@ -13,8 +13,7 @@ public sealed class SuppliersController(
     ISupplierService service,
     IAuthenticatedUserContext userContext,
     ISupplierOwnershipResolver supplierOwnershipResolver,
-    Es7OperationalAudit audit,
-    Es7OperationalTestMode? testMode = null) : ControllerBase
+    Es7OperationalAudit audit) : ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<SupplierListDto>>> All(CancellationToken cancellationToken) =>
@@ -34,8 +33,6 @@ public sealed class SuppliersController(
             return BadRequest("بيانات المورد غير مكتملة.");
         var user = await userContext.GetCurrentUserAsync(cancellationToken);
         if (user is null) return Unauthorized();
-        if (!Es7OperationalAuthorization.HasPermission(user, Es7Permission.PurchasingManage, testMode, ControllerContext.HttpContext?.Request))
-            return StatusCode(StatusCodes.Status403Forbidden);
         try
         {
             var created = await service.CreateAsync(request, cancellationToken);

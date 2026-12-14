@@ -27,15 +27,15 @@ public sealed class SupplierCreationAuthorizationTests
     }
 
     [Fact]
-    public async Task Financial_manager_cannot_create_supplier()
+    public async Task Authenticated_financial_manager_can_create_supplier_without_test_grant()
     {
         var service = new FakeSupplierService();
         var controller = Controller(service, User("Authorized Financial Manager"));
 
         var result = await controller.Create(Request(), CancellationToken.None);
 
-        Assert.IsType<ForbidResult>(result.Result);
-        Assert.False(service.CreateCalled);
+        Assert.IsType<CreatedAtActionResult>(result.Result);
+        Assert.True(service.CreateCalled);
     }
 
     [Fact]
@@ -52,18 +52,10 @@ public sealed class SupplierCreationAuthorizationTests
     }
 
     [Fact]
-    public async Task Ordinary_role_can_create_supplier_with_test_grant()
+    public async Task Ordinary_authenticated_role_can_create_supplier_without_test_grant()
     {
         var service = new FakeSupplierService();
-        var user = User("Admin");
-        var testMode = new Es7OperationalTestMode(Options.Create(new Es7OperationalTestModeOptions { Enabled = true, GrantMinutes = 30 }));
-        var grant = testMode.Activate(user, "session-a");
-        var controller = new SuppliersController(service, new FakeUserContext(user), new FakeSupplierOwnershipResolver(), new Es7OperationalAudit(NullLogger<Es7OperationalAudit>.Instance), testMode)
-        {
-            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
-        };
-        controller.Request.Headers.Authorization = "Bearer session-a";
-        controller.Request.Headers[Es7OperationalTestMode.GrantHeaderName] = grant.GrantToken;
+        var controller = Controller(service, User("Admin"));
 
         var result = await controller.Create(Request(), CancellationToken.None);
 

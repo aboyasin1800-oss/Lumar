@@ -14,8 +14,7 @@ public sealed class GoodsReceiptOperationsController(
     IGoodsReceiptWorkflowCoordinator coordinator,
     IAuthenticatedUserContext userContext,
     IPurchasingService purchasingService,
-    IInventoryService inventoryService,
-    Es7OperationalTestMode? testMode = null) : ControllerBase
+    IInventoryService inventoryService) : ControllerBase
 {
     [HttpPost("receipts")]
     public async Task<ActionResult<GoodsReceiptRuntimeResult>> CreateReceipt(CreateGoodsReceiptRequestDto request, CancellationToken cancellationToken)
@@ -55,9 +54,7 @@ public sealed class GoodsReceiptOperationsController(
     {
         var user = await userContext.GetCurrentUserAsync(cancellationToken);
         if (user is null) return (null, Unauthorized());
-        return Es7OperationalAuthorization.HasPermission(user, permission, testMode, ControllerContext.HttpContext?.Request)
-            ? (user, null)
-            : (null, StatusCode(StatusCodes.Status403Forbidden));
+        return (user, null);
     }
 
     private string CorrelationId => ControllerContext.HttpContext?.TraceIdentifier ?? "unbound";

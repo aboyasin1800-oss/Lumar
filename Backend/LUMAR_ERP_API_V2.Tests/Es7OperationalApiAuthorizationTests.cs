@@ -38,15 +38,15 @@ public sealed class Es7OperationalApiAuthorizationTests
     }
 
     [Fact]
-    public async Task Ordinary_role_cannot_reverse_supplier_document()
+    public async Task Ordinary_authenticated_role_can_reverse_without_test_grant()
     {
         var coordinator = new FakeSupplierFinancialCoordinator();
         var controller = new SupplierFinancialOperationsController(coordinator, new FakeUserContext(User("Purchasing Manager")));
 
         var result = await controller.Reverse(new ReverseSupplierFinancialRequestDto("Invoice", 10, Guid.NewGuid(), "Correction"), CancellationToken.None);
 
-        Assert.Equal(StatusCodes.Status403Forbidden, ((StatusCodeResult)result.Result!).StatusCode);
-        Assert.False(coordinator.ReversalCalled);
+        Assert.IsType<OkObjectResult>(result.Result);
+        Assert.True(coordinator.ReversalCalled);
     }
 
     [Fact]
@@ -72,18 +72,10 @@ public sealed class Es7OperationalApiAuthorizationTests
     }
 
     [Fact]
-    public async Task Ordinary_role_can_execute_with_test_grant_bound_to_current_session()
+    public async Task Ordinary_authenticated_role_can_create_invoice_without_test_grant()
     {
-        var user = User("Purchasing Manager");
-        var testMode = TestMode();
-        var grant = testMode.Activate(user, "session-a");
         var coordinator = new FakeSupplierFinancialCoordinator();
-        var controller = new SupplierFinancialOperationsController(coordinator, new FakeUserContext(user), testMode)
-        {
-            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
-        };
-        controller.Request.Headers.Authorization = "Bearer session-a";
-        controller.Request.Headers[Es7OperationalTestMode.GrantHeaderName] = grant.GrantToken;
+        var controller = new SupplierFinancialOperationsController(coordinator, new FakeUserContext(User("Purchasing Manager")));
 
         var result = await controller.CreateInvoice(InvoiceRequest(), CancellationToken.None);
 
@@ -92,19 +84,33 @@ public sealed class Es7OperationalApiAuthorizationTests
     }
 
     [Fact]
-    public void Test_grant_cannot_be_reused_with_another_session()
+    public async Task Ordinary_authenticated_role_can_create_payment_without_test_grant()
     {
-        var user = User("Purchasing Manager");
-        var testMode = TestMode();
-        var grant = testMode.Activate(user, "session-a");
+        var coordinator = new FakeSupplierFinancialCoordinator();
+        var controller = new SupplierFinancialOperationsController(coordinator, new FakeUserContext(User("Purchasing Manager")));
 
-        Assert.False(testMode.HasActiveGrant(user, "session-b", grant.GrantToken));
+        var request = new CreateSupplierPaymentRequestDto(7, null, 100m, new DateOnly(2026, 9, 29), 1, SupplierPaymentKind.Immediate, "Cash", "REF-1", null, Guid.NewGuid());
+        var result = await controller.CreatePayment(request, CancellationToken.None);
+
+        Assert.Equal(StatusCodes.Status201Created, ((ObjectResult)result.Result!).StatusCode);
+        Assert.True(coordinator.PaymentCalled);
+    }
+
+    [Fact]
+    public async Task Ordinary_authenticated_role_can_create_allocation_without_test_grant()
+    {
+        var coordinator = new FakeSupplierFinancialCoordinator();
+        var controller = new SupplierFinancialOperationsController(coordinator, new FakeUserContext(User("Purchasing Manager")));
+
+        var request = new AllocateSupplierPaymentRequestDto(11, 10, 100m, new DateOnly(2026, 9, 29), Guid.NewGuid(), "ALLOC-1");
+        var result = await controller.CreateAllocation(request, CancellationToken.None);
+
+        Assert.Equal(StatusCodes.Status201Created, ((ObjectResult)result.Result!).StatusCode);
+        Assert.True(coordinator.AllocationCalled);
     }
 
     private static CreateSupplierInvoiceRequestDto InvoiceRequest() => new(7, "ES7-API-INV", new DateOnly(2026, 9, 29), new DateOnly(2026, 10, 1), 100m, null, Guid.NewGuid(), Lines: [new(11, 2m, 50m)]);
     private static CurrentUserDto User(string role) => new(7, "es7-user", "ES7 User", role, true, null);
-    private static Es7OperationalTestMode TestMode() => new(Options.Create(new Es7OperationalTestModeOptions { Enabled = true, GrantMinutes = 30 }));
-
     private sealed class FakeUserContext(CurrentUserDto? user) : IAuthenticatedUserContext
     {
         public Task<CurrentUserDto?> GetCurrentUserAsync(CancellationToken cancellationToken = default) => Task.FromResult(user);
@@ -113,6 +119,8 @@ public sealed class Es7OperationalApiAuthorizationTests
     private sealed class FakeSupplierFinancialCoordinator : ISupplierFinancialWorkflowCoordinator
     {
         public bool InvoiceCalled { get; private set; }
+        public bool PaymentCalled { get; private set; }
+        public bool AllocationCalled { get; private set; }
         public bool ReversalCalled { get; private set; }
 
         public Task<SupplierFinancialInvoiceResult> CreateInvoiceAsync(CreateSupplierInvoiceRequestDto request, CurrentUserDto user, string correlationId, CancellationToken cancellationToken)
@@ -121,8 +129,16 @@ public sealed class Es7OperationalApiAuthorizationTests
             return Task.FromResult(new SupplierFinancialInvoiceResult(10, 20, 0m, request.Amount, false));
         }
 
-        public Task<SupplierFinancialPaymentResult> CreatePaymentAsync(CreateSupplierPaymentRequestDto request, CurrentUserDto user, string correlationId, CancellationToken cancellationToken) => Task.FromResult(new SupplierFinancialPaymentResult(11, 21, 0m, 0m, false));
-        public Task<SupplierFinancialAllocationResult> AllocateAsync(AllocateSupplierPaymentRequestDto request, CurrentUserDto user, string correlationId, CancellationToken cancellationToken) => Task.FromResult(new SupplierFinancialAllocationResult(12, 22, request.Amount, false));
+        public Task<SupplierFinancialPaymentResult> CreatePaymentAsync(CreateSupplierPaymentRequestDto request, CurrentUserDto user, string correlationId, CancellationToken cancellationToken)
+        {
+            PaymentCalled = true;
+            return Task.FromResult(new SupplierFinancialPaymentResult(11, 21, 0m, 0m, false));
+        }
+        public Task<SupplierFinancialAllocationResult> AllocateAsync(AllocateSupplierPaymentRequestDto request, CurrentUserDto user, string correlationId, CancellationToken cancellationToken)
+        {
+            AllocationCalled = true;
+            return Task.FromResult(new SupplierFinancialAllocationResult(12, 22, request.Amount, false));
+        }
 
         public Task<SupplierFinancialReversalWorkflowResult> ReverseAsync(ReverseSupplierFinancialRequestDto request, CurrentUserDto user, string correlationId, CancellationToken cancellationToken)
         {
