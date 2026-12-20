@@ -336,6 +336,7 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
   String? _pendingBulkRestoreError;
   Map<int, String> _pendingBulkReconcileStatus = const {};
   final Map<String, List<_PrintHistoryRecord>> _printHistoryCache = {};
+  final Map<String, Future<String?>> _orderCreationDateCache = {};
   List<_OrderSummary> _orders = const [];
   _MeasurementHeaderSettings _header = const _MeasurementHeaderSettings(
       useImage: false,
@@ -344,6 +345,11 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
       location: '',
       phone1: '',
       phone2: '');
+  MeasurementCardSettings _measurementCardDraft =
+      MeasurementCardSettings.defaults;
+  late final TextEditingController _measurementWidthController;
+  late final TextEditingController _measurementHeightController;
+  bool _savingMeasurementCardSettings = false;
 
   bool _startedLazyLoad = false;
 
@@ -360,6 +366,7 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
         orders,
         readyOrdersResponse,
         printHeader,
+        measurementCardSettings,
         _,
       ) = await (
         widget.sharedOrders(),
@@ -368,6 +375,7 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
                 headers: _authHeaders)
             .timeout(const Duration(seconds: 20)),
         DocumentPrintSupport.loadHeaderSettings(widget.baseUrl),
+        DocumentPrintSupport.loadMeasurementCardSettings(),
         _refreshUnprintedSummary(propagate: true)
       ).wait;
       if (readyOrdersResponse.statusCode != 200)
@@ -390,6 +398,11 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
       setState(() {
         _orders = orderList;
         _header = header;
+        _measurementCardDraft = measurementCardSettings;
+        _measurementWidthController.text =
+            measurementCardSettings.widthInches.toStringAsFixed(1);
+        _measurementHeightController.text =
+            measurementCardSettings.heightInches.toStringAsFixed(1);
       });
     } catch (_) {
       rethrow;
@@ -399,6 +412,12 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
   @override
   void initState() {
     super.initState();
+    _measurementWidthController = TextEditingController(
+      text: MeasurementCardSettings.defaults.widthInches.toStringAsFixed(1),
+    );
+    _measurementHeightController = TextEditingController(
+      text: MeasurementCardSettings.defaults.heightInches.toStringAsFixed(1),
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _startLazyLoad();
     });
@@ -596,6 +615,8 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
   @override
   void dispose() {
     _searchController.dispose();
+    _measurementWidthController.dispose();
+    _measurementHeightController.dispose();
     super.dispose();
   }
 
@@ -760,7 +781,72 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
     }
 
     final json = jsonDecode(response.body) as Map<String, dynamic>;
-    return _OrderPieceDetail.fromJson(json, readyMade: readyMade);
+    final enriched = await _attachOfficialOrderCreationDate(
+      json,
+      readyMade: readyMade,
+    );
+    return _OrderPieceDetail.fromJson(enriched, readyMade: readyMade);
+  }
+
+  Future<Map<String, dynamic>> _attachOfficialOrderCreationDate(
+    Map<String, dynamic> card, {
+    bool? readyMade,
+  }) async {
+    final existing = DocumentPrintSupport.firstAvailableString([
+      card['orderCreatedDate'],
+      card['OrderCreatedDate'],
+      card['createdDate'],
+      card['CreatedDate'],
+      card['createdAt'],
+      card['CreatedAt'],
+      card['orderCreatedAt'],
+      card['OrderCreatedAt'],
+    ]);
+    if (DateTime.tryParse(existing) != null) return card;
+
+    final isReadyMade = readyMade ?? card['isReadyMade'] == true;
+    final orderIdValue = DocumentPrintSupport.firstAvailableString([
+      card['orderId'],
+      card['OrderId'],
+      card['readyMadeProductionOrderId'],
+      card['ReadyMadeProductionOrderId'],
+    ]);
+    final orderId = int.tryParse(orderIdValue);
+    if (orderId == null || orderId <= 0) return card;
+
+    final cacheKey = '${isReadyMade ? 'ready' : 'tailoring'}:$orderId';
+    final future = _orderCreationDateCache.putIfAbsent(cacheKey, () async {
+      try {
+        final path = isReadyMade
+            ? '${widget.baseUrl}/production/readymade-orders/$orderId'
+            : '${widget.baseUrl}/orders/$orderId';
+        final response = await http
+            .get(Uri.parse(path), headers: _authHeaders)
+            .timeout(const Duration(seconds: 20));
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          return null;
+        }
+        final decoded = jsonDecode(response.body);
+        if (decoded is! Map) return null;
+        final raw = DocumentPrintSupport.firstAvailableString([
+          decoded['createdDate'],
+          decoded['CreatedDate'],
+          decoded['createdAt'],
+          decoded['CreatedAt'],
+        ]);
+        final parsed = DateTime.tryParse(raw);
+        return parsed?.toIso8601String();
+      } catch (_) {
+        return null;
+      }
+    });
+
+    final officialDate = await future;
+    if (officialDate == null) return card;
+    return <String, dynamic>{
+      ...card,
+      'orderCreatedDate': officialDate,
+    };
   }
 
   Map<String, String> get _authHeaders {
@@ -1351,7 +1437,14 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
         final copyNumber = copiesByKey[key]!;
         final printHistoryId = (item['printHistoryId'] as num?)?.toInt() ?? 0;
         final printRequestId = item['printRequestId']?.toString() ?? '';
-        pieces.add(_OrderPieceDetail.fromJson(card, readyMade: isReadyMade));
+        final enrichedCard = await _attachOfficialOrderCreationDate(
+          card,
+          readyMade: isReadyMade,
+        );
+        pieces.add(_OrderPieceDetail.fromJson(
+          enrichedCard,
+          readyMade: isReadyMade,
+        ));
         copyNumbers.add(copyNumber);
         pages.add(_BulkPrintPage(
           pageNumber: pages.length + 1,
@@ -1364,7 +1457,7 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
           trackingCode: (card['trackingCode'] ?? '').toString(),
           pieceType: (card['pieceType'] ?? '').toString(),
           pieceNumber: (card['pieceNumber'] as num?)?.toInt(),
-          cardJson: card,
+          cardJson: enrichedCard,
         ));
       }
 
@@ -2056,10 +2149,17 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
       );
       return;
     }
-    final pieces = resumable
-        .map((page) => _OrderPieceDetail.fromJson(page.cardJson,
-            readyMade: page.isReadyMade))
-        .toList();
+    final pieces = <_OrderPieceDetail>[];
+    for (final page in resumable) {
+      final enrichedCard = await _attachOfficialOrderCreationDate(
+        page.cardJson,
+        readyMade: page.isReadyMade,
+      );
+      pieces.add(_OrderPieceDetail.fromJson(
+        enrichedCard,
+        readyMade: page.isReadyMade,
+      ));
+    }
     final copyNumbers = resumable.map((page) => page.copyNumber).toList();
     final bytes = await _MeasurementCardPdfGenerator.generateMany(
         pieces, copyNumbers, _header);
@@ -2151,6 +2251,196 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
     );
   }
 
+  Future<void> _saveMeasurementCardSettings() async {
+    final width = double.tryParse(
+      _measurementWidthController.text.trim().replaceAll(',', '.'),
+    );
+    final height = double.tryParse(
+      _measurementHeightController.text.trim().replaceAll(',', '.'),
+    );
+
+    if (width == null || height == null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('أدخل أرقامًا صالحة للعرض والطول بالبوصة.'),
+        ),
+      );
+      return;
+    }
+
+    final settings = MeasurementCardSettings(
+      widthInches: width,
+      heightInches: height,
+      fontScale: _measurementCardDraft.fontScale,
+      fontWeight: _measurementCardDraft.fontWeight,
+    );
+    final validationError = settings.validationError;
+    if (validationError != null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(validationError)),
+      );
+      return;
+    }
+
+    setState(() => _savingMeasurementCardSettings = true);
+    try {
+      final saved =
+          await DocumentPrintSupport.saveMeasurementCardSettings(settings);
+      if (!mounted) return;
+      setState(() {
+        _measurementCardDraft = saved;
+        _measurementWidthController.text = saved.widthInches.toStringAsFixed(1);
+        _measurementHeightController.text =
+            saved.heightInches.toStringAsFixed(1);
+        _savingMeasurementCardSettings = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تم حفظ إعدادات بطاقة القياسات.')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _savingMeasurementCardSettings = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error is ArgumentError
+                ? error.message.toString()
+                : 'تعذر حفظ إعدادات بطاقة القياسات.',
+          ),
+        ),
+      );
+    }
+  }
+
+  Widget _buildMeasurementCardSettingsPanel(BuildContext context) {
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: isLight ? const Color(0xFFF8FAFC) : UiPalette.surfaceCard,
+        border: Border.all(
+          color: isLight ? const Color(0xFFDDE7E4) : UiPalette.borderSoft,
+        ),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: ExpansionTile(
+        initiallyExpanded: true,
+        maintainState: true,
+        title: const Text(
+          'إعدادات بطاقة القياسات',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
+        childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        children: [
+          Wrap(
+            spacing: 12,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.end,
+            children: [
+              SizedBox(
+                width: 180,
+                child: TextField(
+                  controller: _measurementWidthController,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'عرض البطاقة بالبوصة',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 180,
+                child: TextField(
+                  controller: _measurementHeightController,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'طول البطاقة بالبوصة',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 280,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'حجم الخط: ${(_measurementCardDraft.fontScale * 100).round()}٪',
+                    ),
+                    Slider(
+                      value: _measurementCardDraft.fontScale,
+                      min: MeasurementCardSettings.minFontScale,
+                      max: MeasurementCardSettings.maxFontScale,
+                      divisions: 8,
+                      label:
+                          '${(_measurementCardDraft.fontScale * 100).round()}٪',
+                      onChanged: (value) {
+                        setState(() {
+                          _measurementCardDraft = MeasurementCardSettings(
+                            widthInches: _measurementCardDraft.widthInches,
+                            heightInches: _measurementCardDraft.heightInches,
+                            fontScale: value,
+                            fontWeight: _measurementCardDraft.fontWeight,
+                          );
+                        });
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              SegmentedButton<MeasurementCardFontWeight>(
+                segments: const [
+                  ButtonSegment(
+                    value: MeasurementCardFontWeight.regular,
+                    label: Text('عادي'),
+                  ),
+                  ButtonSegment(
+                    value: MeasurementCardFontWeight.medium,
+                    label: Text('متوسط'),
+                  ),
+                  ButtonSegment(
+                    value: MeasurementCardFontWeight.bold,
+                    label: Text('عريض'),
+                  ),
+                ],
+                selected: {_measurementCardDraft.fontWeight},
+                showSelectedIcon: false,
+                onSelectionChanged: (selection) {
+                  setState(() {
+                    _measurementCardDraft = MeasurementCardSettings(
+                      widthInches: _measurementCardDraft.widthInches,
+                      heightInches: _measurementCardDraft.heightInches,
+                      fontScale: _measurementCardDraft.fontScale,
+                      fontWeight: selection.single,
+                    );
+                  });
+                },
+              ),
+              FilledButton.icon(
+                onPressed: _savingMeasurementCardSettings
+                    ? null
+                    : _saveMeasurementCardSettings,
+                icon: _savingMeasurementCardSettings
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.save_outlined),
+                label: const Text('حفظ الإعدادات'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final filtered = _orders.where((order) {
@@ -2185,6 +2475,9 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
           ),
           const SizedBox(height: 10),
           _buildStatusBar(context),
+          const SizedBox(height: 8),
+          _buildMeasurementCardSettingsPanel(context),
+          const SizedBox(height: 8),
           if (_pendingBulkRestoreError != null) ...[
             const SizedBox(height: 8),
             Container(
@@ -2479,11 +2772,19 @@ List<({int number, String text})> buildMeasurementRequestLines({
 }
 
 @visibleForTesting
+String measurementCardOrderCreatedDateText(
+  Map<String, dynamic> card,
+) {
+  return _OrderPieceDetail.fromJson(card).orderCreatedDateText;
+}
+
+@visibleForTesting
 Future<Uint8List> renderMeasurementCardPdfForTest(
   List<Map<String, dynamic>> cards, {
   required DocumentPrintHeader header,
   required bool bulk,
   int copyNumber = 1,
+  MeasurementCardSettings? cardSettings,
 }) {
   final pieces = cards.map(_OrderPieceDetail.fromJson).toList();
   final settings = _MeasurementHeaderSettings(
@@ -2496,9 +2797,17 @@ Future<Uint8List> renderMeasurementCardPdfForTest(
   );
   return bulk
       ? _MeasurementCardPdfGenerator.generateMany(
-          pieces, List.filled(pieces.length, copyNumber), settings)
-      : _MeasurementCardPdfGenerator.generate(pieces.single, settings,
-          copyNumber: copyNumber);
+          pieces,
+          List.filled(pieces.length, copyNumber),
+          settings,
+          cardSettings: cardSettings,
+        )
+      : _MeasurementCardPdfGenerator.generate(
+          pieces.single,
+          settings,
+          copyNumber: copyNumber,
+          cardSettings: cardSettings,
+        );
 }
 
 class _MeasurementCardPdfGenerator {
@@ -2518,8 +2827,12 @@ class _MeasurementCardPdfGenerator {
   static Future<Uint8List> generateMany(
     List<_OrderPieceDetail> pieces,
     List<int> copyNumbers,
-    _MeasurementHeaderSettings header,
-  ) async {
+    _MeasurementHeaderSettings header, {
+    MeasurementCardSettings? cardSettings,
+  }) async {
+    final settings = cardSettings ??
+        await DocumentPrintSupport.loadMeasurementCardSettings();
+    final pageFormat = settings.toPageFormat();
     final pdf = pw.Document();
     final arabicFont = await DocumentPrintSupport.loadArabicFont();
     final headerWidget = await DocumentPrintSupport.buildHeader(
@@ -2532,13 +2845,19 @@ class _MeasurementCardPdfGenerator {
         phone2: header.phone2,
       ),
       arabicFont,
-      pageFormat: DocumentPrintSupport.measurementCardPortrait,
+      pageFormat: pageFormat,
+      measurementCardSettings: settings,
     );
 
     final pdfBuildStopwatch = Stopwatch()..start();
     for (var index = 0; index < pieces.length; index++) {
       pdf.addPage(_buildPage(
-          pieces[index], copyNumbers[index], headerWidget, arabicFont));
+        pieces[index],
+        copyNumbers[index],
+        headerWidget,
+        arabicFont,
+        settings,
+      ));
     }
 
     final saveStopwatch = Stopwatch()..start();
@@ -2553,16 +2872,45 @@ class _MeasurementCardPdfGenerator {
   }
 
   static Future<Uint8List> generate(
-          _OrderPieceDetail piece, _MeasurementHeaderSettings header,
-          {int copyNumber = 1}) =>
-      generateMany([piece], [copyNumber], header);
+    _OrderPieceDetail piece,
+    _MeasurementHeaderSettings header, {
+    int copyNumber = 1,
+    MeasurementCardSettings? cardSettings,
+  }) =>
+      generateMany(
+        [piece],
+        [copyNumber],
+        header,
+        cardSettings: cardSettings,
+      );
 
-  static pw.Page _buildPage(_OrderPieceDetail piece, int copyNumber,
-      pw.Widget headerWidget, pw.Font arabicFont) {
-    final layout = DocumentPrintSupport.layout;
+  static pw.TextStyle _measurementTextStyle(
+    pw.Font arabicFont,
+    MeasurementCardSettings settings,
+  ) {
+    return pw.TextStyle(
+      font: arabicFont,
+      fontSize: settings.fontSize(11),
+      fontWeight: settings.shouldTextBeBold(
+        currentlyBold: false,
+        boldElevates: true,
+      )
+          ? pw.FontWeight.bold
+          : pw.FontWeight.normal,
+    );
+  }
+
+  static pw.Page _buildPage(
+    _OrderPieceDetail piece,
+    int copyNumber,
+    pw.Widget headerWidget,
+    pw.Font arabicFont,
+    MeasurementCardSettings settings,
+  ) {
+    final layout = DocumentPrintSupport.layout.scaledFontSizes(
+      settings.fontScale,
+    );
     final qrValue = piece.qrCode.trim().isNotEmpty ? piece.qrCode : 'LUMAR';
-    final barcodeValue =
-        piece.barcode.trim().isNotEmpty ? piece.barcode : piece.trackingCode;
     final typeLabel =
         piece.pieceType.trim().isNotEmpty ? piece.pieceType : 'غير محدد';
 
@@ -2578,20 +2926,38 @@ class _MeasurementCardPdfGenerator {
           children: [
             pw.Expanded(
               child: pw.Text(
-                  'الكود: ${piece.fabricCode.isNotEmpty ? piece.fabricCode : 'غير محدد'}',
-                  textAlign: pw.TextAlign.right,
-                  textDirection: pw.TextDirection.rtl,
-                  style: pw.TextStyle(
-                      font: arabicFont, fontSize: layout.metaTextSize)),
+                'الكود: ${piece.fabricCode.isNotEmpty ? piece.fabricCode : 'غير محدد'}',
+                textAlign: pw.TextAlign.right,
+                textDirection: pw.TextDirection.rtl,
+                style: pw.TextStyle(
+                  font: arabicFont,
+                  fontSize: layout.metaTextSize,
+                  fontWeight: settings.shouldTextBeBold(
+                    currentlyBold: false,
+                    boldElevates: true,
+                  )
+                      ? pw.FontWeight.bold
+                      : pw.FontWeight.normal,
+                ),
+              ),
             ),
             pw.SizedBox(width: layout.sectionSpacing),
             pw.Expanded(
               child: pw.Text(
-                  'النوع : ${piece.fabricType.isNotEmpty ? piece.fabricType : 'غير محدد'}',
-                  textAlign: pw.TextAlign.right,
-                  textDirection: pw.TextDirection.rtl,
-                  style: pw.TextStyle(
-                      font: arabicFont, fontSize: layout.metaTextSize)),
+                'النوع : ${piece.fabricType.isNotEmpty ? piece.fabricType : 'غير محدد'}',
+                textAlign: pw.TextAlign.right,
+                textDirection: pw.TextDirection.rtl,
+                style: pw.TextStyle(
+                  font: arabicFont,
+                  fontSize: layout.metaTextSize,
+                  fontWeight: settings.shouldTextBeBold(
+                    currentlyBold: false,
+                    boldElevates: true,
+                  )
+                      ? pw.FontWeight.bold
+                      : pw.FontWeight.normal,
+                ),
+              ),
             ),
           ],
         ),
@@ -2603,20 +2969,38 @@ class _MeasurementCardPdfGenerator {
           children: [
             pw.Expanded(
               child: pw.Text(
-                  'اللون : ${piece.fabricColor.isNotEmpty ? piece.fabricColor : 'غير محدد'}',
-                  textAlign: pw.TextAlign.right,
-                  textDirection: pw.TextDirection.rtl,
-                  style: pw.TextStyle(
-                      font: arabicFont, fontSize: layout.metaTextSize)),
+                'اللون : ${piece.fabricColor.isNotEmpty ? piece.fabricColor : 'غير محدد'}',
+                textAlign: pw.TextAlign.right,
+                textDirection: pw.TextDirection.rtl,
+                style: pw.TextStyle(
+                  font: arabicFont,
+                  fontSize: layout.metaTextSize,
+                  fontWeight: settings.shouldTextBeBold(
+                    currentlyBold: false,
+                    boldElevates: true,
+                  )
+                      ? pw.FontWeight.bold
+                      : pw.FontWeight.normal,
+                ),
+              ),
             ),
             pw.SizedBox(width: layout.sectionSpacing),
             pw.Expanded(
               child: pw.Text(
-                  ' الكتالوج: ${piece.catalogNumber.isNotEmpty ? piece.catalogNumber : 'غير محدد'}',
-                  textAlign: pw.TextAlign.right,
-                  textDirection: pw.TextDirection.rtl,
-                  style: pw.TextStyle(
-                      font: arabicFont, fontSize: layout.metaTextSize)),
+                ' الكتالوج: ${piece.catalogNumber.isNotEmpty ? piece.catalogNumber : 'غير محدد'}',
+                textAlign: pw.TextAlign.right,
+                textDirection: pw.TextDirection.rtl,
+                style: pw.TextStyle(
+                  font: arabicFont,
+                  fontSize: layout.metaTextSize,
+                  fontWeight: settings.shouldTextBeBold(
+                    currentlyBold: false,
+                    boldElevates: true,
+                  )
+                      ? pw.FontWeight.bold
+                      : pw.FontWeight.normal,
+                ),
+              ),
             ),
           ],
         ),
@@ -2624,11 +3008,20 @@ class _MeasurementCardPdfGenerator {
       fabricRows.add(pw.SizedBox(height: layout.sectionSpacing));
       fabricRows.add(
         pw.Text(
-            'الاستهلاك: ${piece.consumptionDisplay.isNotEmpty ? piece.consumptionDisplay : 'غير محدد'}',
-            textAlign: pw.TextAlign.right,
-            textDirection: pw.TextDirection.rtl,
-            style:
-                pw.TextStyle(font: arabicFont, fontSize: layout.metaTextSize)),
+          'الاستهلاك: ${piece.consumptionDisplay.isNotEmpty ? piece.consumptionDisplay : 'غير محدد'}',
+          textAlign: pw.TextAlign.right,
+          textDirection: pw.TextDirection.rtl,
+          style: pw.TextStyle(
+            font: arabicFont,
+            fontSize: layout.metaTextSize,
+            fontWeight: settings.shouldTextBeBold(
+              currentlyBold: false,
+              boldElevates: true,
+            )
+                ? pw.FontWeight.bold
+                : pw.FontWeight.normal,
+          ),
+        ),
       );
     }
 
@@ -2638,9 +3031,7 @@ class _MeasurementCardPdfGenerator {
       specialRequest: piece.specialRequest,
     );
     final specialRows = <pw.Widget>[];
-    for (var index = 0;
-        index < measurementRequestLines.length;
-        index++) {
+    for (var index = 0; index < measurementRequestLines.length; index++) {
       final line = measurementRequestLines[index];
       specialRows.add(pw.Align(
         alignment: pw.Alignment.centerRight,
@@ -2648,8 +3039,17 @@ class _MeasurementCardPdfGenerator {
           '  ${line.number}: ${line.text}',
           textAlign: pw.TextAlign.right,
           textDirection: pw.TextDirection.rtl,
-          style:
-              pw.TextStyle(font: arabicFont, fontSize: layout.requestTextSize),
+          style: pw.TextStyle(
+            font: arabicFont,
+            fontSize: layout.requestTextSize,
+            fontWeight: settings.shouldTextBeBold(
+              currentlyBold: false,
+              mediumElevates: true,
+              boldElevates: true,
+            )
+                ? pw.FontWeight.bold
+                : pw.FontWeight.normal,
+          ),
         ),
       ));
       if (index < measurementRequestLines.length - 1) {
@@ -2690,7 +3090,9 @@ class _MeasurementCardPdfGenerator {
                     style: pw.TextStyle(
                       font: arabicFont,
                       fontSize: layout.measurementLabelSize,
-                      fontWeight: pw.FontWeight.bold,
+                      fontWeight: settings.shouldTextBeBold(currentlyBold: true)
+                          ? pw.FontWeight.bold
+                          : pw.FontWeight.normal,
                     ),
                   ),
                   pw.SizedBox(height: layout.measurementCellPaddingY),
@@ -2701,7 +3103,9 @@ class _MeasurementCardPdfGenerator {
                     style: pw.TextStyle(
                       font: arabicFont,
                       fontSize: layout.measurementValueSize,
-                      fontWeight: pw.FontWeight.bold,
+                      fontWeight: settings.shouldTextBeBold(currentlyBold: true)
+                          ? pw.FontWeight.bold
+                          : pw.FontWeight.normal,
                     ),
                   ),
                 ],
@@ -2730,7 +3134,7 @@ class _MeasurementCardPdfGenerator {
       );
     }
 
-    final pageFormat = DocumentPrintSupport.measurementCardPortrait;
+    final pageFormat = settings.toPageFormat();
     return pw.Page(
       pageFormat: pageFormat,
       build: (pw.Context context) {
@@ -2751,8 +3155,10 @@ class _MeasurementCardPdfGenerator {
                 textDirection: pw.TextDirection.rtl,
                 style: pw.TextStyle(
                   font: arabicFont,
-                  fontSize: 12,
-                  fontWeight: pw.FontWeight.bold,
+                  fontSize: settings.fontSize(12),
+                  fontWeight: settings.shouldTextBeBold(currentlyBold: true)
+                      ? pw.FontWeight.bold
+                      : pw.FontWeight.normal,
                   color: PdfColors.red,
                 ),
               ),
@@ -2788,57 +3194,64 @@ class _MeasurementCardPdfGenerator {
                           fontSize:
                               DocumentPrintSupport.measurementCustomerNameSize(
                             piece.customerName,
+                            fontScale: settings.fontScale,
                           ),
+                          fontWeight: settings.shouldTextBeBold(
+                            currentlyBold: false,
+                          )
+                              ? pw.FontWeight.bold
+                              : pw.FontWeight.normal,
                         ),
                       ),
                     ),
                   ),
                 ),
-                pw.Row(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.stretch,
                   children: [
-                    pw.Container(
-                      margin: const pw.EdgeInsets.only(top: 5),
-                      width: 60,
-                      child: pw.BarcodeWidget(
-                        barcode: pw.Barcode.qrCode(),
-                        data: qrValue,
-                        width: 60,
-                        height: 60,
-                        drawText: false,
+                    pw.Text(
+                      'النوع: $typeLabel',
+                      textAlign: pw.TextAlign.right,
+                      textDirection: pw.TextDirection.rtl,
+                      style: _measurementTextStyle(
+                        arabicFont,
+                        settings,
                       ),
                     ),
-                    pw.SizedBox(width: 8),
-                    pw.Expanded(
-                      child: pw.Column(
-                        crossAxisAlignment: pw.CrossAxisAlignment.end,
-                        children: [
-                          pw.Text('النوع: $typeLabel',
-                              textAlign: pw.TextAlign.right,
-                              textDirection: pw.TextDirection.rtl,
-                              style: pw.TextStyle(
-                                  font: arabicFont, fontSize: 11)),
-                          pw.Text('الطلب: ${piece.orderNumber}',
-                              textAlign: pw.TextAlign.right,
-                              textDirection: pw.TextDirection.rtl,
-                              style: pw.TextStyle(
-                                  font: arabicFont, fontSize: 11)),
-                          pw.Text('تاريخ الطلب: ${piece.orderDateText}',
-                              textAlign: pw.TextAlign.right,
-                              textDirection: pw.TextDirection.rtl,
-                              style: pw.TextStyle(
-                                  font: arabicFont, fontSize: 11)),
-                          pw.Text('الاستلام: ${piece.deliveryDateText}',
-                              textAlign: pw.TextAlign.right,
-                              textDirection: pw.TextDirection.rtl,
-                              style: pw.TextStyle(
-                                  font: arabicFont, fontSize: 11)),
-                          pw.Text('التتبع: ${piece.trackingCode}',
-                              textAlign: pw.TextAlign.right,
-                              textDirection: pw.TextDirection.rtl,
-                              style: pw.TextStyle(
-                                  font: arabicFont, fontSize: 11)),
-                        ],
+                    pw.Text(
+                      'الطلب: ${piece.orderNumber}',
+                      textAlign: pw.TextAlign.right,
+                      textDirection: pw.TextDirection.rtl,
+                      style: _measurementTextStyle(
+                        arabicFont,
+                        settings,
+                      ),
+                    ),
+                    pw.Text(
+                      'تاريخ إنشاء الطلب: ${piece.orderCreatedDateText}',
+                      textAlign: pw.TextAlign.right,
+                      textDirection: pw.TextDirection.rtl,
+                      style: _measurementTextStyle(
+                        arabicFont,
+                        settings,
+                      ),
+                    ),
+                    pw.Text(
+                      'الاستلام: ${piece.deliveryDateText}',
+                      textAlign: pw.TextAlign.right,
+                      textDirection: pw.TextDirection.rtl,
+                      style: _measurementTextStyle(
+                        arabicFont,
+                        settings,
+                      ),
+                    ),
+                    pw.Text(
+                      'التتبع: ${piece.trackingCode}',
+                      textAlign: pw.TextAlign.right,
+                      textDirection: pw.TextDirection.rtl,
+                      style: _measurementTextStyle(
+                        arabicFont,
+                        settings,
                       ),
                     ),
                   ],
@@ -2852,11 +3265,12 @@ class _MeasurementCardPdfGenerator {
           pw.Container(
             decoration: pw.BoxDecoration(border: pw.Border.all(width: 0.8)),
             padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            alignment: pw.Alignment.center,
             child: pw.BarcodeWidget(
-              barcode: pw.Barcode.code128(),
-              data: barcodeValue,
-              width: 140,
-              height: 30,
+              barcode: pw.Barcode.qrCode(),
+              data: qrValue,
+              width: 60,
+              height: 60,
               drawText: false,
             ),
           ),
@@ -2877,13 +3291,18 @@ class _MeasurementCardPdfGenerator {
               child: pw.Column(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  pw.Text('بيانات القماش',
-                      textAlign: pw.TextAlign.right,
-                      textDirection: pw.TextDirection.rtl,
-                      style: pw.TextStyle(
-                          font: arabicFont,
-                          fontSize: layout.sectionTitleSize,
-                          fontWeight: pw.FontWeight.bold)),
+                  pw.Text(
+                    'بيانات القماش',
+                    textAlign: pw.TextAlign.right,
+                    textDirection: pw.TextDirection.rtl,
+                    style: pw.TextStyle(
+                      font: arabicFont,
+                      fontSize: layout.sectionTitleSize,
+                      fontWeight: settings.shouldTextBeBold(currentlyBold: true)
+                          ? pw.FontWeight.bold
+                          : pw.FontWeight.normal,
+                    ),
+                  ),
                   pw.SizedBox(height: 2),
                   ...fabricRows,
                 ],
@@ -2907,13 +3326,18 @@ class _MeasurementCardPdfGenerator {
               child: pw.Column(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  pw.Text('الطلبات ',
-                      textAlign: pw.TextAlign.right,
-                      textDirection: pw.TextDirection.rtl,
-                      style: pw.TextStyle(
-                          font: arabicFont,
-                          fontSize: layout.sectionTitleSize,
-                          fontWeight: pw.FontWeight.bold)),
+                  pw.Text(
+                    'الطلبات ',
+                    textAlign: pw.TextAlign.right,
+                    textDirection: pw.TextDirection.rtl,
+                    style: pw.TextStyle(
+                      font: arabicFont,
+                      fontSize: layout.sectionTitleSize,
+                      fontWeight: settings.shouldTextBeBold(currentlyBold: true)
+                          ? pw.FontWeight.bold
+                          : pw.FontWeight.normal,
+                    ),
+                  ),
                   pw.SizedBox(height: 2),
                   ...specialRows,
                 ],
@@ -3846,6 +4270,7 @@ class _OrderPieceDetail {
     required this.barcode,
     required this.notes,
     required this.orderDate,
+    required this.orderCreatedDate,
     required this.deliveryDate,
     required this.fabricCode,
     required this.fabricType,
@@ -3985,6 +4410,18 @@ class _OrderPieceDetail {
           .where((value) => value.trim().isNotEmpty)
           .join(' • '),
       orderDate: DateTime.tryParse((json['orderDate'] ?? '').toString()),
+      orderCreatedDate: DateTime.tryParse(
+        DocumentPrintSupport.firstAvailableString([
+          json['orderCreatedDate'],
+          json['OrderCreatedDate'],
+          json['createdDate'],
+          json['CreatedDate'],
+          json['createdAt'],
+          json['CreatedAt'],
+          json['orderCreatedAt'],
+          json['OrderCreatedAt'],
+        ]),
+      ),
       deliveryDate: DateTime.tryParse((json['deliveryDate'] ?? '').toString()),
       fabricCode: fabricCode,
       fabricType: fabricType,
@@ -4011,6 +4448,7 @@ class _OrderPieceDetail {
   final String barcode;
   final String notes;
   final DateTime? orderDate;
+  final DateTime? orderCreatedDate;
   final DateTime? deliveryDate;
   final String fabricCode;
   final String fabricType;
@@ -4045,6 +4483,9 @@ class _OrderPieceDetail {
 
   String get orderDateText =>
       orderDate == null ? '-' : DateFormat('yyyy/MM/dd').format(orderDate!);
+  String get orderCreatedDateText => orderCreatedDate == null
+      ? '-'
+      : DateFormat('yyyy/MM/dd').format(orderCreatedDate!);
   String get deliveryDateText => deliveryDate == null
       ? '-'
       : DateFormat('yyyy/MM/dd').format(deliveryDate!);

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf/pdf.dart';
 import 'package:tailoring_system/core/document_printing.dart';
@@ -9,6 +10,10 @@ import 'package:tailoring_system/screens/printing_screen.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() {
+    FlutterSecureStorage.setMockInitialValues({});
+    DocumentPrintSupport.resetMeasurementCardSettingsForTest();
+  });
 
   test('measurement request display keeps only request 1', () {
     final lines = buildMeasurementRequestLines(
@@ -295,10 +300,257 @@ void main() {
     expect(headerWidth, closeTo(printableWidth, 0.1));
   });
 
+  test('measurement card settings keep the legacy defaults', () {
+    const settings = MeasurementCardSettings.defaults;
+
+    expect(settings.widthInches, 3);
+    expect(settings.heightInches, 6);
+    expect(settings.fontScale, 1);
+    expect(settings.fontWeight, MeasurementCardFontWeight.regular);
+    expect(settings.validationError, isNull);
+
+    final pageFormat = settings.toPageFormat();
+    expect(pageFormat.width, closeTo(3 * 72, 0.1));
+    expect(pageFormat.height, closeTo(6 * 72, 0.1));
+  });
+
+  test('measurement card settings reject invalid dimensions and font scales',
+      () {
+    expect(
+      const MeasurementCardSettings(widthInches: 1).validationError,
+      isNotNull,
+    );
+    expect(
+      const MeasurementCardSettings(heightInches: 13).validationError,
+      isNotNull,
+    );
+    expect(
+      const MeasurementCardSettings(fontScale: 1.5).validationError,
+      isNotNull,
+    );
+    expect(
+      MeasurementCardSettings.tryParseJson(jsonEncode({
+        'widthInches': 3,
+        'heightInches': 6,
+        'fontScale': 1,
+        'fontWeight': 'unsupported',
+      })),
+      isNull,
+    );
+  });
+
+  test('font scale preserves text hierarchy without changing page borders', () {
+    const settings = MeasurementCardSettings(fontScale: 1.2);
+    final layout = DocumentPrintSupport.layout.scaledFontSizes(
+      settings.fontScale,
+    );
+
+    expect(layout.headerTitleSize, closeTo(13 * 1.2, 0.001));
+    expect(layout.measurementLabelSize, closeTo(6.5 * 1.2, 0.001));
+    expect(layout.measurementValueSize, closeTo(11.5 * 1.2, 0.001));
+    expect(
+        layout.outerBorderWidth, DocumentPrintSupport.layout.outerBorderWidth);
+    expect(layout.qrSize, DocumentPrintSupport.layout.qrSize);
+    expect(layout.barcodeWidth, DocumentPrintSupport.layout.barcodeWidth);
+
+    expect(
+      settings.shouldTextBeBold(currentlyBold: true),
+      isTrue,
+    );
+    expect(
+      settings.shouldTextBeBold(
+        currentlyBold: false,
+        mediumElevates: true,
+        boldElevates: true,
+      ),
+      isFalse,
+    );
+
+    const bold = MeasurementCardSettings(
+      fontWeight: MeasurementCardFontWeight.bold,
+    );
+    expect(
+      bold.shouldTextBeBold(
+        currentlyBold: false,
+        mediumElevates: false,
+        boldElevates: true,
+      ),
+      isTrue,
+    );
+  });
+
+  test('measurement card settings save, survive reset, and reload', () async {
+    const custom = MeasurementCardSettings(
+      widthInches: 4,
+      heightInches: 8,
+      fontScale: 1.1,
+      fontWeight: MeasurementCardFontWeight.medium,
+    );
+
+    final initial = await DocumentPrintSupport.loadMeasurementCardSettings();
+    expect(initial.widthInches, 3);
+    expect(initial.heightInches, 6);
+
+    await DocumentPrintSupport.saveMeasurementCardSettings(custom);
+    DocumentPrintSupport.resetMeasurementCardSettingsForTest();
+
+    final reloaded = await DocumentPrintSupport.loadMeasurementCardSettings();
+    expect(reloaded.widthInches, 4);
+    expect(reloaded.heightInches, 8);
+    expect(reloaded.fontScale, 1.1);
+    expect(reloaded.fontWeight, MeasurementCardFontWeight.medium);
+  });
+
+  test('invalid save leaves previously saved measurement settings intact',
+      () async {
+    const valid = MeasurementCardSettings(
+      widthInches: 3.5,
+      heightInches: 7,
+      fontScale: 1.05,
+      fontWeight: MeasurementCardFontWeight.bold,
+    );
+    await DocumentPrintSupport.saveMeasurementCardSettings(valid);
+
+    await expectLater(
+      DocumentPrintSupport.saveMeasurementCardSettings(
+        const MeasurementCardSettings(widthInches: 0),
+      ),
+      throwsA(isA<ArgumentError>()),
+    );
+
+    final preserved = await DocumentPrintSupport.loadMeasurementCardSettings();
+    expect(preserved.widthInches, 3.5);
+    expect(preserved.heightInches, 7);
+    expect(preserved.fontScale, 1.05);
+    expect(preserved.fontWeight, MeasurementCardFontWeight.bold);
+  });
+
+  test('single and bulk cards use the same custom measurement settings',
+      () async {
+    const header = DocumentPrintHeader(
+      useImage: false,
+      imageValue: '',
+      name: 'معمل ياسين',
+      location: 'صنعاء',
+      phone1: '010000000',
+      phone2: '',
+    );
+    const cardSettings = MeasurementCardSettings(
+      widthInches: 4,
+      heightInches: 8,
+      fontScale: 1.1,
+      fontWeight: MeasurementCardFontWeight.bold,
+    );
+    final card = {
+      'orderNumber': 'ORD-5001',
+      'customerName': 'عميل بطاقة القياسات الطويل الاسم',
+      'pieceType': 'ثوب رسمي',
+      'trackingCode': 'TRK-5001',
+      'qrCode': 'https://example.test/TRK-5001',
+      'barcode': 'TRK-5001',
+      'orderDate': '2026-12-01',
+      'deliveryDate': '2026-12-06',
+      'measurementSnapshot': {
+        'الطول': 54,
+        'الكتف': 17,
+        'اليد': 24,
+        'وسع الصدر': 21,
+        'وسع البطن': 22,
+      },
+    };
+
+    final single = await renderMeasurementCardPdfForTest(
+      [card],
+      header: header,
+      bulk: false,
+      cardSettings: cardSettings,
+    );
+    final bulk = await renderMeasurementCardPdfForTest(
+      [card, card],
+      header: header,
+      bulk: true,
+      cardSettings: cardSettings,
+    );
+
+    final singlePdf = latin1.decode(single);
+    final bulkPdf = latin1.decode(bulk);
+    expect(
+      RegExp(r'/MediaBox\s*\[\s*0\s+0\s+288\s+576\s*\]').allMatches(singlePdf),
+      hasLength(1),
+    );
+    expect(
+      RegExp(r'/MediaBox\s*\[\s*0\s+0\s+288\s+576\s*\]').allMatches(bulkPdf),
+      hasLength(2),
+    );
+  });
+
+  test('measurement card moves QR, removes horizontal barcode, and shows official created date',
+      () async {
+    const header = DocumentPrintHeader(
+      useImage: false,
+      imageValue: '',
+      name: 'معمل ياسين',
+      location: 'صنعاء',
+      phone1: '010000000',
+      phone2: '',
+    );
+    final card = <String, dynamic>{
+      'orderNumber': 'ORD-6001',
+      'orderId': 6001,
+      'orderDate': '2026-12-15',
+      'createdDate': '2026-12-10T08:30:00',
+      'customerName': 'عميل QR والتاريخ',
+      'pieceType': 'ثوب رسمي',
+      'trackingCode': 'TRK-6001',
+      'qrCode': 'TRK-6001',
+      'measurementSnapshot': {
+        'الطول': 54,
+        'الكتف': 17,
+      },
+    };
+
+    expect(measurementCardOrderCreatedDateText(card), '2026/12/10');
+    final withoutCreatedDate = Map<String, dynamic>.from(card)
+      ..remove('createdDate');
+    expect(measurementCardOrderCreatedDateText(withoutCreatedDate), '-');
+
+    final bytes = await renderMeasurementCardPdfForTest(
+      [card],
+      header: header,
+      bulk: false,
+    );
+    final pdf = latin1.decode(bytes);
+    expect(
+      RegExp(r'/MediaBox\s*\[\s*0\s+0\s+216\s+432\s*\]').allMatches(pdf),
+      hasLength(1),
+    );
+
+    final source = await File('lib/screens/printing_screen.dart').readAsString();
+    final pageIndex = source.indexOf('static pw.Page _buildPage');
+    final nextClassIndex = source.indexOf('class _TailoringOrdersPrintingTab', pageIndex);
+    expect(pageIndex, greaterThanOrEqualTo(0));
+    expect(nextClassIndex, greaterThan(pageIndex));
+    final pageBlock = source.substring(pageIndex, nextClassIndex);
+
+    expect(
+      RegExp(r'pw\.BarcodeWidget\s*\(\s*barcode:\s*pw\.Barcode\.qrCode\(\)').allMatches(pageBlock),
+      hasLength(1),
+    );
+    expect(pageBlock.contains('pw.Barcode.code128()'), isFalse);
+    expect(pageBlock.contains('تاريخ إنشاء الطلب:'), isTrue);
+    expect(source.contains('await _attachOfficialOrderCreationDate('), isTrue);
+
+    final loadIndex = source.indexOf('Future<_OrderPieceDetail> _loadPieceCard');
+    final bulkIndex = source.indexOf('Future<void> _executeBulkPrint');
+    final resumeIndex = source.indexOf('Future<void> _resumePendingBulk');
+    expect(loadIndex, greaterThanOrEqualTo(0));
+    expect(bulkIndex, greaterThan(loadIndex));
+    expect(resumeIndex, greaterThan(bulkIndex));
+  });
+
   test('measurement customer names use a centered bounded size for long text',
       () {
-    expect(DocumentPrintSupport.measurementCustomerNameSize('عميل قصير'),
-        12);
+    expect(DocumentPrintSupport.measurementCustomerNameSize('عميل قصير'), 12);
     expect(
       DocumentPrintSupport.measurementCustomerNameSize(
         'عبد الرحمن محمد أحمد صالح بن عبدالله المقطري الطويل',
@@ -348,8 +600,10 @@ void main() {
       reason: 'The long name must not create an extra card page.',
     );
 
-    final source = await File('lib/screens/printing_screen.dart').readAsString();
-    final nameIndex = source.indexOf('piece.customerName');
+    final source =
+        await File('lib/screens/printing_screen.dart').readAsString();
+    final pageIndex = source.indexOf('static pw.Page _buildPage');
+    final nameIndex = source.indexOf('piece.customerName', pageIndex);
     final qrIndex = source.indexOf('barcode: pw.Barcode.qrCode()', nameIndex);
     expect(nameIndex, greaterThanOrEqualTo(0));
     expect(qrIndex, greaterThan(nameIndex));

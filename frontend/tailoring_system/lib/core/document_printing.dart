@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
@@ -100,6 +101,140 @@ class MeasurementCardLayoutConfig {
   final double measurementCellPaddingY;
   final double measurementCellPaddingX;
   final double measurementTableBorderWidth;
+
+  MeasurementCardLayoutConfig scaledFontSizes(double scale) {
+    final safeScale = scale.clamp(0.8, 1.2).toDouble();
+    return MeasurementCardLayoutConfig(
+      pageWidthInches: pageWidthInches,
+      pageHeightInches: pageHeightInches,
+      pageMarginMm: pageMarginMm,
+      headerImageHeight: headerImageHeight,
+      headerTitleSize: headerTitleSize * safeScale,
+      headerMetaSize: headerMetaSize * safeScale,
+      customerTextSize: customerTextSize * safeScale,
+      metaTextSize: metaTextSize * safeScale,
+      requestTextSize: requestTextSize * safeScale,
+      sectionTitleSize: sectionTitleSize * safeScale,
+      sectionPadding: sectionPadding,
+      sectionSpacing: sectionSpacing,
+      outerBorderWidth: outerBorderWidth,
+      innerBorderWidth: innerBorderWidth,
+      dividerHeight: dividerHeight,
+      qrSize: qrSize,
+      barcodeWidth: barcodeWidth,
+      barcodeHeight: barcodeHeight,
+      measurementLabelSize: measurementLabelSize * safeScale,
+      measurementValueSize: measurementValueSize * safeScale,
+      measurementCellPaddingY: measurementCellPaddingY,
+      measurementCellPaddingX: measurementCellPaddingX,
+      measurementTableBorderWidth: measurementTableBorderWidth,
+    );
+  }
+}
+
+enum MeasurementCardFontWeight { regular, medium, bold }
+
+class MeasurementCardSettings {
+  const MeasurementCardSettings({
+    this.widthInches = 3,
+    this.heightInches = 6,
+    this.fontScale = 1,
+    this.fontWeight = MeasurementCardFontWeight.regular,
+  });
+
+  static const defaults = MeasurementCardSettings();
+  static const minWidthInches = 2.0;
+  static const maxWidthInches = 6.0;
+  static const minHeightInches = 4.0;
+  static const maxHeightInches = 12.0;
+  static const minFontScale = 0.8;
+  static const maxFontScale = 1.2;
+
+  final double widthInches;
+  final double heightInches;
+  final double fontScale;
+  final MeasurementCardFontWeight fontWeight;
+
+  bool get isValid => validationError == null;
+
+  String? get validationError {
+    if (!widthInches.isFinite ||
+        widthInches < minWidthInches ||
+        widthInches > maxWidthInches) {
+      return 'عرض بطاقة القياسات يجب أن يكون من $minWidthInches إلى $maxWidthInches بوصة.';
+    }
+    if (!heightInches.isFinite ||
+        heightInches < minHeightInches ||
+        heightInches > maxHeightInches) {
+      return 'طول بطاقة القياسات يجب أن يكون من $minHeightInches إلى $maxHeightInches بوصة.';
+    }
+    if (!fontScale.isFinite ||
+        fontScale < minFontScale ||
+        fontScale > maxFontScale) {
+      return 'حجم الخط يجب أن يكون من 80٪ إلى 120٪.';
+    }
+    return null;
+  }
+
+  double fontSize(double baseSize) => baseSize * fontScale;
+
+  bool shouldTextBeBold({
+    required bool currentlyBold,
+    bool mediumElevates = false,
+    bool boldElevates = false,
+  }) {
+    if (fontWeight == MeasurementCardFontWeight.regular) {
+      return currentlyBold;
+    }
+    if (fontWeight == MeasurementCardFontWeight.medium) {
+      return currentlyBold || mediumElevates;
+    }
+    return currentlyBold || boldElevates;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'widthInches': widthInches,
+        'heightInches': heightInches,
+        'fontScale': fontScale,
+        'fontWeight': fontWeight.name,
+      };
+
+  static MeasurementCardSettings? tryParseJson(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      final width = (decoded['widthInches'] as num?)?.toDouble();
+      final height = (decoded['heightInches'] as num?)?.toDouble();
+      final scale = (decoded['fontScale'] as num?)?.toDouble();
+      final weightName = decoded['fontWeight']?.toString();
+      if (width == null ||
+          height == null ||
+          scale == null ||
+          weightName == null) {
+        return null;
+      }
+      final weight = MeasurementCardFontWeight.values
+          .where((value) => value.name == weightName)
+          .firstOrNull;
+      if (weight == null) return null;
+      final settings = MeasurementCardSettings(
+        widthInches: width,
+        heightInches: height,
+        fontScale: scale,
+        fontWeight: weight,
+      );
+      return settings.isValid ? settings : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  PdfPageFormat toPageFormat() => PdfPageFormat(
+        widthInches * PdfPageFormat.inch,
+        heightInches * PdfPageFormat.inch,
+        marginAll:
+            MeasurementCardLayoutConfig().pageMarginMm * PdfPageFormat.mm,
+      );
 }
 
 class DocumentPrintSupport {
@@ -110,9 +245,71 @@ class DocumentPrintSupport {
   static double a5HeightMm = 250;
   static double a5MarginMm = 8;
 
-  static double measurementCardWidthInches = layout.pageWidthInches;
-  static double measurementCardHeightInches = layout.pageHeightInches;
-  static double measurementCardMarginMm = layout.pageMarginMm;
+  static const _measurementCardSettingsStorageName =
+      'measurement_card_layout_settings';
+  static const FlutterSecureStorage _measurementCardSettingsStorage =
+      FlutterSecureStorage();
+  static MeasurementCardSettings _measurementCardSettings =
+      MeasurementCardSettings.defaults;
+
+  static String get measurementCardSettingsStorageKey =>
+      EnvironmentConfig.storageKey(_measurementCardSettingsStorageName);
+
+  static MeasurementCardSettings get measurementCardSettings =>
+      _measurementCardSettings;
+
+  static double get measurementCardWidthInches =>
+      _measurementCardSettings.widthInches;
+
+  static double get measurementCardHeightInches =>
+      _measurementCardSettings.heightInches;
+
+  static double get measurementCardMarginMm => layout.pageMarginMm;
+
+  static Future<MeasurementCardSettings> loadMeasurementCardSettings() async {
+    try {
+      final raw = await _measurementCardSettingsStorage.read(
+        key: measurementCardSettingsStorageKey,
+      );
+      if (raw != null) {
+        final saved = MeasurementCardSettings.tryParseJson(raw);
+        if (saved != null) _measurementCardSettings = saved;
+      }
+    } catch (_) {
+      // Invalid or unavailable local storage leaves the last valid settings in memory.
+    }
+    return _measurementCardSettings;
+  }
+
+  static Future<MeasurementCardSettings> saveMeasurementCardSettings(
+    MeasurementCardSettings settings,
+  ) async {
+    final validationError = settings.validationError;
+    if (validationError != null) throw ArgumentError(validationError);
+
+    final payload = jsonEncode(settings.toJson());
+    await _measurementCardSettingsStorage.write(
+      key: measurementCardSettingsStorageKey,
+      value: payload,
+    );
+    final verified = await _measurementCardSettingsStorage.read(
+      key: measurementCardSettingsStorageKey,
+    );
+    if (verified != payload) {
+      throw Exception('تعذر التحقق من حفظ إعدادات بطاقة القياسات.');
+    }
+    final parsed = MeasurementCardSettings.tryParseJson(verified!);
+    if (parsed == null) {
+      throw Exception('بيانات إعدادات بطاقة القياسات المحفوظة غير صالحة.');
+    }
+    _measurementCardSettings = parsed;
+    return parsed;
+  }
+
+  @visibleForTesting
+  static void resetMeasurementCardSettingsForTest() {
+    _measurementCardSettings = MeasurementCardSettings.defaults;
+  }
 
   static PdfPageFormat get a5Portrait => PdfPageFormat(
         a5WidthMm * PdfPageFormat.mm,
@@ -139,12 +336,19 @@ class DocumentPrintSupport {
     return printableWidthFor(pageFormat);
   }
 
-  static double measurementCustomerNameSize(String name) {
+  static double measurementCustomerNameSize(
+    String name, {
+    double fontScale = 1,
+  }) {
     final length = name.trim().length;
-    if (length <= 20) return 12;
-    if (length <= 32) return 10;
-    if (length <= 48) return 8.5;
-    return 7.5;
+    final baseSize = length <= 20
+        ? 12.0
+        : length <= 32
+            ? 10.0
+            : length <= 48
+                ? 8.5
+                : 7.5;
+    return baseSize * fontScale;
   }
 
   static String firstAvailableString(Iterable<dynamic> values) {
@@ -350,6 +554,7 @@ class DocumentPrintSupport {
     await Future.wait([
       loadArabicFont(),
       loadHeaderSettings(baseUrl),
+      loadMeasurementCardSettings(),
     ]);
   }
 
@@ -400,6 +605,7 @@ class DocumentPrintSupport {
     DocumentPrintHeader header,
     pw.Font font, {
     required PdfPageFormat pageFormat,
+    MeasurementCardSettings? measurementCardSettings,
   }) async {
     if (header.useImage) {
       final bytes = await _readImageBytes(header.imageValue);
@@ -433,7 +639,8 @@ class DocumentPrintSupport {
             textAlign: pw.TextAlign.center,
             style: pw.TextStyle(
               font: font,
-              fontSize: 13,
+              fontSize:
+                  (measurementCardSettings?.fontSize(13) ?? 13).toDouble(),
               fontWeight: pw.FontWeight.bold,
             ),
           ),
@@ -441,13 +648,37 @@ class DocumentPrintSupport {
             pw.Text(
               header.location,
               textAlign: pw.TextAlign.center,
-              style: pw.TextStyle(font: font, fontSize: 8),
+              style: pw.TextStyle(
+                font: font,
+                fontSize:
+                    (measurementCardSettings?.fontSize(8) ?? 8).toDouble(),
+                fontWeight: (measurementCardSettings?.shouldTextBeBold(
+                          currentlyBold: false,
+                          mediumElevates: true,
+                          boldElevates: true,
+                        ) ??
+                        false)
+                    ? pw.FontWeight.bold
+                    : pw.FontWeight.normal,
+              ),
             ),
           if (phones.isNotEmpty)
             pw.Text(
               phones,
               textAlign: pw.TextAlign.center,
-              style: pw.TextStyle(font: font, fontSize: 8),
+              style: pw.TextStyle(
+                font: font,
+                fontSize:
+                    (measurementCardSettings?.fontSize(8) ?? 8).toDouble(),
+                fontWeight: (measurementCardSettings?.shouldTextBeBold(
+                          currentlyBold: false,
+                          mediumElevates: true,
+                          boldElevates: true,
+                        ) ??
+                        false)
+                    ? pw.FontWeight.bold
+                    : pw.FontWeight.normal,
+              ),
             ),
         ],
       ),
