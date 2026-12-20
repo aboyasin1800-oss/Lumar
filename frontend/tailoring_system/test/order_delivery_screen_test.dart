@@ -26,6 +26,7 @@ class _FakeOrderRepository extends OrderRepository {
   Future<OrderDetailsData> getDetails(
     int orderId, {
     bool includeTracking = true,
+    bool includeExtendedData = true,
   }) async => data;
 
   @override
