@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import '../ui_palette.dart';
 
@@ -12,16 +11,14 @@ class AppTypography {
     double? height,
     Color color = UiPalette.textMain,
   }) {
-    return GoogleFonts.cairo(
-      textStyle: TextStyle(
-        color: color,
-        fontSize: size,
-        fontWeight: weight,
-        height: height,
-        fontFamily: 'Tahoma',
-        fontFamilyFallback: arabicFallback,
-      ),
-    ).copyWith(fontFamilyFallback: arabicFallback);
+    return TextStyle(
+      color: color,
+      fontSize: size,
+      fontWeight: weight,
+      height: height,
+      fontFamily: 'Tahoma',
+      fontFamilyFallback: arabicFallback,
+    );
   }
 
   static TextStyle get display =>

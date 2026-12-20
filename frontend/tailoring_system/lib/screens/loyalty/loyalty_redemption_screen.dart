@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/customer_phone_privacy.dart';
 import '../../core/rl_ui_text.dart';
 import '../../models/loyalty_models.dart';
 import '../../repositories/loyalty_repository.dart';
@@ -200,7 +201,7 @@ class _LoyaltyRedemptionScreenState extends State<LoyaltyRedemptionScreen> {
                   title: Text(
                       customer.customerName ?? 'عميل ${customer.customerId}'),
                   subtitle: Text(
-                      '${customer.customerCode ?? ''} ${customer.phoneNumber ?? ''}'),
+                      '${customer.customerCode ?? ''} ${CustomerPhonePrivacy.maskForDisplay(customer.phoneNumber)}'),
                   onTap: () => _selectCustomer(customer),
                 )),
           if (_loading) const LinearProgressIndicator(),

@@ -131,7 +131,11 @@ void main() {
     expect(_word(page, '2026/12/01').x, lessThan(split));
     expect(_word(page, '6').x, lessThan(split));
     expect(_word(page, 'CUS-7007').x, greaterThan(split));
-    expect(_word(page, '700123456').x, greaterThan(split));
+    expect(
+      page.map((word) => word.text),
+      isNot(contains('700123456')),
+      reason: 'Customer phone numbers must not be printed on invoices or receipts.',
+    );
     expect(
       _word(page, '2026/12/02').x,
       greaterThan(split),

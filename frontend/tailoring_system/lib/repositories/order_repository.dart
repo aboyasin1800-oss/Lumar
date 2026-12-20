@@ -55,8 +55,27 @@ class OrderRepository {
   Future<OrderDetailsData> getDetails(
     int orderId, {
     bool includeTracking = true,
+    bool includeExtendedData = true,
   }) async {
     final order = OrderDetails.fromJson(await _object('/orders/$orderId'));
+    if (!includeExtendedData) {
+      final results = await Future.wait([
+        _object('/customers/${order.customerId}'),
+        _list('/orders/$orderId/items', OrderItem.fromJson),
+      ]);
+      return OrderDetailsData(
+        order: order,
+        customer: OrderCustomer.fromJson(results[0] as OrderJson),
+        items: results[1] as List<OrderItem>,
+        pieces: const <OrderPiece>[],
+        fabrics: const <OrderFabric>[],
+        payments: const <OrderPayment>[],
+        trackingEvents: const <OrderTrackingEvent>[],
+        financialTransactions: const <OrderFinancialTransaction>[],
+        ledgerEntries: const <OrderLedgerEntry>[],
+      );
+    }
+
     final results = await Future.wait([
       _object('/customers/${order.customerId}'),
       _list('/orders/$orderId/items', OrderItem.fromJson),

@@ -3,6 +3,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/app_navigation.dart';
 import 'core/app_routes.dart';
+import 'core/environment_config.dart';
 import 'core/theme/app_theme.dart';
 import 'screens/login_screen.dart';
 import 'screens/module_screens.dart';
@@ -15,7 +16,10 @@ import 'widgets/keyboard_policy.dart';
 import 'widgets/main_shell.dart';
 import 'widgets/workspace_task_close_button.dart';
 
-void main() => runApp(const LumarOriginalWindowsApp());
+void main() {
+  EnvironmentConfig.validate();
+  runApp(const LumarOriginalWindowsApp());
+}
 
 class LumarOriginalWindowsApp extends StatefulWidget {
   const LumarOriginalWindowsApp({super.key});
@@ -59,7 +63,7 @@ class _LumarOriginalWindowsAppState extends State<LumarOriginalWindowsApp> {
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([auth, themeState, uiScale]),
         builder: (context, _) => MaterialApp(
-          title: 'لومار لإدارة الأعمال',
+          title: EnvironmentConfig.displayName,
           navigatorKey: AppNavigation.navigatorKey,
           navigatorObservers: [AppNavigation.observer],
           locale: const Locale('ar'),

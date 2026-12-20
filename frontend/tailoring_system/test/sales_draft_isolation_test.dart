@@ -8,6 +8,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:tailoring_system/core/customer_phone_privacy.dart';
+import 'package:tailoring_system/core/environment_config.dart';
 import 'package:tailoring_system/screens/measurements_screen.dart';
 import 'package:tailoring_system/screens/order_details_content.dart';
 import 'package:tailoring_system/screens/sales_screen.dart';
@@ -330,7 +332,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.runAsync(() async => await selection);
       expect(state.currentCustomerId, 1);
-      expect(state.phoneController.text, '111');
+      expect(
+        state.phoneController.text,
+        CustomerPhonePrivacy.maskForDisplay('111'),
+      );
       expect(state.notes1Controllers.first.text, 'original note');
     });
   });
@@ -340,7 +345,10 @@ void main() {
       await select(tester, state, 'A');
       await select(tester, state, 'B');
       expect(state.currentCustomerId, 2);
-      expect(state.phoneController.text, '222');
+      expect(
+        state.phoneController.text,
+        CustomerPhonePrivacy.maskForDisplay('222'),
+      );
       expect(state.customerCodeController.text, 'B');
       expect(find.byType(AlertDialog), findsNothing);
     });
@@ -409,7 +417,10 @@ void main() {
         await oldSearch;
       });
       expect(state.currentCustomerId, 2);
-      expect(state.phoneController.text, '222');
+      expect(
+        state.phoneController.text,
+        CustomerPhonePrivacy.maskForDisplay('222'),
+      );
     }, backend: backend);
   });
 
@@ -1133,7 +1144,8 @@ void main() {
   });
 }
 
-const sessionKey = 'lumar_sales_active_session_v1';
+final sessionKey =
+    EnvironmentConfig.storageKey('sales_active_session_v1');
 
 void expectKeyFocused(WidgetTester tester, Key key) {
   final widget = tester.widget(find.byKey(key));

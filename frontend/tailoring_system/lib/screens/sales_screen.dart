@@ -11,6 +11,8 @@ import 'package:intl/intl.dart' as intl;
 
 import '../core/app_navigation.dart';
 import '../core/authenticated_api_client.dart';
+import '../core/customer_phone_privacy.dart';
+import '../core/environment_config.dart';
 import '../core/tailoring_order_documents_printing.dart';
 import '../core/ui_palette.dart';
 import '../models/customer_creation_models.dart';
@@ -34,8 +36,14 @@ enum SalesViewMode {
 }
 
 enum SalesSaveState {
-  draft, saving, pendingVerification, verifying, createRejected,
-  savedLocked, savedEdit, updating,
+  draft,
+  saving,
+  pendingVerification,
+  verifying,
+  createRejected,
+  savedLocked,
+  savedEdit,
+  updating,
 }
 
 DateTime calculateDeliveryDateFromDays(int days, {DateTime? base}) {
@@ -69,14 +77,15 @@ final ValueNotifier<SalesViewMode> salesViewModeNotifier =
 class _PieceFocusNodes {
   _PieceFocusNodes(int pieceIndex)
       : pieceType = FocusNode(debugLabel: 'sales-piece-type-$pieceIndex'),
-        fabricCode = FocusNode(debugLabel: 'sales-piece-fabricCode-$pieceIndex'),
+        fabricCode =
+            FocusNode(debugLabel: 'sales-piece-fabricCode-$pieceIndex'),
         quantity = FocusNode(debugLabel: 'sales-piece-quantity-$pieceIndex'),
         measurements =
             FocusNode(debugLabel: 'sales-edit-measurements-$pieceIndex'),
         request1 = FocusNode(debugLabel: 'sales-piece-notes1-$pieceIndex'),
         request2 = FocusNode(debugLabel: 'sales-piece-notes2-$pieceIndex'),
-        request3 = FocusNode(
-            debugLabel: 'sales-piece-specialRequests-$pieceIndex') {
+        request3 =
+            FocusNode(debugLabel: 'sales-piece-specialRequests-$pieceIndex') {
     pieceType.addListener(_openPieceTypeMenuWhenFocused);
   }
 
@@ -118,17 +127,15 @@ class SalesScreen extends StatefulWidget {
 }
 
 class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
-  static const _activeSessionStorageKey = 'lumar_sales_active_session_v1';
+  static final _activeSessionStorageKey =
+      EnvironmentConfig.storageKey('sales_active_session_v1');
   static const _createTimeout = Duration(seconds: 20);
   static const _createStatusTimeout = Duration(seconds: 4);
   static const _createStatusRetryDelays = [
     Duration(milliseconds: 600),
     Duration(seconds: 2),
   ];
-  static const _baseUrl = String.fromEnvironment(
-    'LUMAR_API_URL',
-    defaultValue: 'http://127.0.0.1:5093',
-  );
+  static final _baseUrl = EnvironmentConfig.apiBaseUrl;
   final _sessionStorage = const FlutterSecureStorage();
   static const _defaultPieceType = '';
   static const _fallbackPieceTypeOptions = [
@@ -197,10 +204,14 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   bool get _savingOrder =>
       saveState == SalesSaveState.saving ||
       saveState == SalesSaveState.updating;
-    bool get _verifyingCreate => saveState == SalesSaveState.verifying;
-    bool get _saveBlocked => _isInitialLoading || _savingOrder ||
+  bool get _verifyingCreate => saveState == SalesSaveState.verifying;
+  bool get _saveBlocked =>
+      _isInitialLoading ||
+      _customerMeasurementsLoading ||
+      _savingOrder ||
       _verifyingCreate ||
-      (saveState == SalesSaveState.pendingVerification && !_createRetryAvailable);
+      (saveState == SalesSaveState.pendingVerification &&
+          !_createRetryAvailable);
   int? _firstUnpricedActivePieceIndex() {
     for (var index = 0; index < piecesCount; index++) {
       if (_pieceIdsByIndex[index] != null) continue;
@@ -213,6 +224,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     }
     return null;
   }
+
   bool get _hasUnpricedActivePiece => _firstUnpricedActivePieceIndex() != null;
   bool get _saveOrderButtonBlocked =>
       _saveBlocked ||
@@ -221,15 +233,17 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
           saveState == SalesSaveState.draft &&
           _hasUnpricedActivePiece);
   bool get _draftEditable =>
-      (!_isInitialLoading && _pendingCreatePayload == null &&
-        (saveState == SalesSaveState.draft || saveState == SalesSaveState.createRejected)) ||
+      (!_isInitialLoading &&
+          _pendingCreatePayload == null &&
+          (saveState == SalesSaveState.draft ||
+              saveState == SalesSaveState.createRejected)) ||
       (saveState == SalesSaveState.savedEdit && _pendingEditPayload == null);
   Map<String, dynamic>? _pendingCreatePayload;
-    bool _createRetryAvailable = false;
-    bool _verifyCreateAgain = false;
-    bool _writingSavedMarker = false;
-    Timer? _createStatusTimer;
-    StreamSubscription<List<ConnectivityResult>>? _createConnectivitySubscription;
+  bool _createRetryAvailable = false;
+  bool _verifyCreateAgain = false;
+  bool _writingSavedMarker = false;
+  Timer? _createStatusTimer;
+  StreamSubscription<List<ConnectivityResult>>? _createConnectivitySubscription;
   String? _editVersion;
   String? _initialEditDeliveryDate;
   bool _editCanAddPiece = false;
@@ -286,12 +300,13 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       FocusNode(debugLabel: 'sales-field-تاريخ الاستلام YYYY-MM-DD');
   final FocusNode saveOrderFocusNode =
       FocusNode(debugLabel: 'sales-save-order');
-  final FocusNode newOrderFocusNode =
-      FocusNode(debugLabel: 'sales-new-order');
+  final FocusNode newOrderFocusNode = FocusNode(debugLabel: 'sales-new-order');
   final List<_PieceFocusNodes> _pieceFocusNodes = [_PieceFocusNodes(0)];
   final Set<int> _activePieceIndices = {0};
   bool _phoneSearchInFlight = false;
   bool _saveConfirmationOpen = false;
+  bool _customerMeasurementsLoading = false;
+  int _loadedMeasurementCustomerId = 0;
   final List<String> pieceTypes = [_defaultPieceType];
   final Map<String, Map<String, String>> measurementValuesByType = {};
   final Map<String, List<String>> _officialMeasurementFieldsByType = {};
@@ -363,8 +378,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   }
 
   Future<double> _readOfficialGlobalProfitPercentage() async {
-    final response = await http.get(
-        Uri.parse('$_baseUrl/pricing-engine/profit-settings'));
+    final response =
+        await http.get(Uri.parse('$_baseUrl/pricing-engine/profit-settings'));
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw http.ClientException('تعذر تحميل نسبة الربح العامة.');
     }
@@ -520,7 +535,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     }
 
     _clearCurrentSession();
-    _activePieceIndices.addAll(List<int>.generate(piecesCount, (index) => index));
+    _activePieceIndices
+        .addAll(List<int>.generate(piecesCount, (index) => index));
     _editVersion = snapshot['version']?.toString();
     _editCanAddPiece = snapshot['canAddPiece'] == true;
     _initialEditDeliveryDate = _dateOnly(order['deliveryDate']?.toString());
@@ -619,15 +635,18 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         true;
   }
 
-  Future<void> searchCustomerByPhone() =>
-      searchCustomerByTerm(phoneController.text.trim());
+  Future<void> searchCustomerByPhone() => searchCustomerByTerm(
+        _fullCustomerPhoneSearchTerm(phoneController.text.trim()),
+      );
 
   Future<void> _openCustomerCreation() async {
     if (!_draftEditable) return;
     final epoch = _draftEpoch;
     final created = await AppNavigation.push<CustomerCreationResult>(
       context,
-      (_) => CustomerCreateScreen(initialPhone: phoneController.text.trim()),
+      (_) => CustomerCreateScreen(
+        initialPhone: _fullCustomerPhoneSearchTerm(phoneController.text.trim()),
+      ),
     );
     if (!mounted || created == null || epoch != _draftEpoch) return;
     if (await _applySelectedCustomer({
@@ -636,10 +655,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       'customerCode': created.customerCode,
       'phoneNumber': created.phoneNumber,
     }, ++_customerSearchVersion)) {
-      await Future.wait([
-        _loadCustomerSummary(created.customerId),
-        loadMeasurementPreview(preserveExisting: false),
-      ]);
+      unawaited(_loadCustomerSummary(created.customerId));
+      unawaited(loadMeasurementPreview(preserveExisting: false));
     }
   }
 
@@ -683,11 +700,12 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       }
       final previousId = currentCustomerId;
       if (!await _applySelectedCustomer(selected, version)) return;
-      await Future.wait([
-        _loadCustomerSummary(currentCustomerId),
-        loadMeasurementPreview(
-            preserveExisting: previousId == currentCustomerId),
-      ]);
+      unawaited(_loadCustomerSummary(currentCustomerId));
+      if (previousId != currentCustomerId ||
+          _loadedMeasurementCustomerId != currentCustomerId) {
+        unawaited(loadMeasurementPreview(
+            preserveExisting: previousId == currentCustomerId));
+      }
     } catch (error) {
       debugPrint('Customer search failed: $error');
       if (isCurrent()) {
@@ -765,57 +783,86 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   Future<void> _loadCustomerSummaryOnce(int customerId) async {
     if (customerId <= 0) return;
     final epoch = _draftEpoch;
+    var loyaltyLoaded = false;
+    var detailsLifetimeFallback = 0.0;
+    bool isCurrent() =>
+        mounted &&
+        _draftEditable &&
+        epoch == _draftEpoch &&
+        currentCustomerId == customerId;
     try {
-      final responses = await Future.wait([
-        http.get(Uri.parse('$_baseUrl/customers/$customerId')),
-        http.get(Uri.parse('$_baseUrl/customers/$customerId/loyalty')),
-        http.get(
-          Uri.parse('$_baseUrl/api/referrals/customers/$customerId/tree'),
-        ),
+      final detailsFuture =
+          http.get(Uri.parse('$_baseUrl/customers/$customerId'));
+      final loyaltyFuture =
+          http.get(Uri.parse('$_baseUrl/customers/$customerId/loyalty'));
+      final treeFuture = http.get(
+        Uri.parse('$_baseUrl/api/referrals/customers/$customerId/tree'),
+      );
+      await Future.wait([
+        detailsFuture.then((detailsResponse) {
+          if (detailsResponse.statusCode < 200 ||
+              detailsResponse.statusCode >= 300 ||
+              detailsResponse.body.trim().isEmpty) {
+            return;
+          }
+          final details =
+              Map<String, dynamic>.from(jsonDecode(detailsResponse.body));
+          detailsLifetimeFallback =
+              (details['totalPoints'] as num?)?.toDouble() ?? 0;
+          if (!isCurrent()) return;
+          setState(() {
+            referrerController.text =
+                details['parentCustomerName']?.toString() ?? '';
+            relationshipController.text =
+                details['relationshipType']?.toString() ?? '';
+            if (!loyaltyLoaded) {
+              accumulatedPoints =
+                  _formatCustomerNumber(detailsLifetimeFallback);
+              accumulatedPointsController.text = accumulatedPoints;
+            }
+          });
+        }),
+        loyaltyFuture.then((loyaltyResponse) {
+          if (loyaltyResponse.statusCode < 200 ||
+              loyaltyResponse.statusCode >= 300 ||
+              loyaltyResponse.body.trim().isEmpty) {
+            if (!isCurrent()) return;
+            setState(() {
+              accumulatedPoints =
+                  _formatCustomerNumber(detailsLifetimeFallback);
+              accumulatedPointsController.text = accumulatedPoints;
+            });
+            return;
+          }
+          final loyalty =
+              Map<String, dynamic>.from(jsonDecode(loyaltyResponse.body));
+          loyaltyLoaded = true;
+          final lifetimePoints =
+              (loyalty['lifetimeEarnedPoints'] as num?)?.toDouble() ??
+                  detailsLifetimeFallback;
+          if (!isCurrent()) return;
+          setState(() {
+            accumulatedPoints = _formatCustomerNumber(lifetimePoints);
+            accumulatedPointsController.text = accumulatedPoints;
+          });
+          _updateCurrentOrderPoints();
+        }),
+        treeFuture.then((treeResponse) {
+          if (treeResponse.statusCode < 200 ||
+              treeResponse.statusCode >= 300 ||
+              treeResponse.body.trim().isEmpty) {
+            return;
+          }
+          final tree = Map<String, dynamic>.from(jsonDecode(treeResponse.body));
+          final descendantsCount =
+              (tree['totalDescendantsCount'] as num?)?.toInt() ?? 0;
+          if (!isCurrent()) return;
+          setState(() {
+            treeCustomerCount = '$descendantsCount';
+            treeCustomerCountController.text = treeCustomerCount;
+          });
+        }),
       ]);
-      final detailsResponse = responses[0];
-      if (detailsResponse.statusCode < 200 ||
-          detailsResponse.statusCode >= 300) {
-        return;
-      }
-      final details =
-          Map<String, dynamic>.from(jsonDecode(detailsResponse.body));
-      final loyaltyResponse = responses[1];
-      final loyalty = loyaltyResponse.statusCode >= 200 &&
-              loyaltyResponse.statusCode < 300 &&
-              loyaltyResponse.body.trim().isNotEmpty
-          ? Map<String, dynamic>.from(jsonDecode(loyaltyResponse.body))
-          : const <String, dynamic>{};
-      final treeResponse = responses[2];
-      final tree = treeResponse.statusCode >= 200 &&
-              treeResponse.statusCode < 300 &&
-              treeResponse.body.trim().isNotEmpty
-          ? Map<String, dynamic>.from(jsonDecode(treeResponse.body))
-          : const <String, dynamic>{};
-      final lifetimePoints =
-          (loyalty['lifetimeEarnedPoints'] as num?)?.toDouble() ??
-              (details['totalPoints'] as num?)?.toDouble() ??
-              0;
-      final descendantsCount =
-          (tree['totalDescendantsCount'] as num?)?.toInt() ?? 0;
-      if (!mounted ||
-          !_draftEditable ||
-          epoch != _draftEpoch ||
-          currentCustomerId != customerId) {
-        return;
-      }
-      setState(() {
-        referrerController.text =
-            details['parentCustomerName']?.toString() ?? '';
-        relationshipController.text =
-            details['relationshipType']?.toString() ?? '';
-        accumulatedPoints = _formatCustomerNumber(lifetimePoints);
-        treeCustomerCount = '$descendantsCount';
-        currentPoints = '0';
-      });
-      _updateCurrentOrderPoints();
-      accumulatedPointsController.text = accumulatedPoints;
-      treeCustomerCountController.text = treeCustomerCount;
     } catch (error) {
       debugPrint('Failed to load customer sales summary: $error');
     }
@@ -840,7 +887,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                 title: Text(
                     customer['customerName']?.toString() ?? 'عميل بدون اسم'),
                 subtitle: Text(
-                  'الكود: ${customer['customerCode'] ?? '-'} | الجوال: ${customer['phoneNumber'] ?? '-'}',
+                  'الكود: ${customer['customerCode'] ?? '-'} | الجوال: ${CustomerPhonePrivacy.maskForDisplay(customer['phoneNumber']?.toString())}',
                 ),
                 onTap: () => Navigator.of(dialogContext).pop(customer),
               );
@@ -864,7 +911,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       await searchCustomerByTerm(term);
       if (!mounted ||
           !customerFound ||
-          currentCustomerPhone.trim() != phoneController.text.trim()) {
+          currentCustomerPhone.trim() !=
+              _fullCustomerPhoneSearchTerm(phoneController.text.trim())) {
         return;
       }
       _requestFocusAfterFrame(_pieceFocusNodes.first.pieceType);
@@ -880,6 +928,16 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   }
 
   Future<void> saveOrder() async {
+    if (customerFound &&
+        currentCustomerId > 0 &&
+        ((phoneController.text.trim() != currentCustomerPhone &&
+                phoneController.text.trim() !=
+                    CustomerPhonePrivacy.maskForDisplay(currentCustomerPhone)) ||
+            customerNameController.text.trim() != currentCustomerName ||
+            customerCodeController.text.trim() != currentCustomerCode)) {
+      _showMessage('تحقق من اختيار العميل وبياناته قبل حفظ الطلب.');
+      return;
+    }
     if (_saveBlocked) return;
     if (saveState == SalesSaveState.savedLocked) {
       _showMessage(_isTailoringEdit
@@ -910,7 +968,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       await _saveCurrentSessionToStorage(includeSaving: true);
       if (!mounted) return;
       verify = true;
-      final decoded = await _api.postObject('/orders', payload).timeout(_createTimeout);
+      final decoded =
+          await _api.postObject('/orders', payload).timeout(_createTimeout);
       if (!mounted) return;
       await _acceptCreatedOrder(decoded, payload, fromStatus: false);
     } on ApiClientException catch (error) {
@@ -921,11 +980,13 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         unawaited(_generalCashAccountState.refreshOnceAfterFailure());
       }
       final stale = _isStaleMeasurementCostQuote(error);
-      if (!retryingPending && (stale || error.payload?['code'] == 'OrderCreateRejected')) {
+      if (!retryingPending &&
+          (stale || error.payload?['code'] == 'OrderCreateRejected')) {
         final payload = _pendingCreatePayload;
         _pendingCreatePayload = null;
         try {
-          await _saveCurrentSessionToStorage(includeSaving: true, createRejected: true);
+          await _saveCurrentSessionToStorage(
+              includeSaving: true, createRejected: true);
           verify = false;
           if (mounted && stale) _invalidateMeasurementCostQuotes();
         } catch (storageError) {
@@ -945,7 +1006,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     } finally {
       if (mounted && saveState == SalesSaveState.saving) {
         setState(() {
-          saveState = verify ? SalesSaveState.pendingVerification : SalesSaveState.createRejected;
+          saveState = verify
+              ? SalesSaveState.pendingVerification
+              : SalesSaveState.createRejected;
           _createRetryAvailable = false;
         });
         if (verify) {
@@ -956,16 +1019,24 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _acceptCreatedOrder(Map<String, dynamic> response,
-      Map<String, dynamic> payload, {required bool fromStatus}) async {
+  Future<void> _acceptCreatedOrder(
+      Map<String, dynamic> response, Map<String, dynamic> payload,
+      {required bool fromStatus}) async {
     final orderId = int.tryParse(response['orderId']?.toString() ?? '');
     final orderNumber = response['orderNumber']?.toString().trim();
     final customerId = int.tryParse(response['customerId']?.toString() ?? '');
     final reference = payload['requestReference'] as String;
-    if (orderId == null || orderId <= 0 || orderNumber == null || orderNumber.isEmpty ||
-        customerId != payload['customerId'] || response['saleCategory'] != payload['saleCategory'] ||
-        (fromStatus && (response['status'] != 'Found' || response['requestReference'] != reference))) {
-      throw const FormatException('Missing or mismatched order creation identity');
+    if (orderId == null ||
+        orderId <= 0 ||
+        orderNumber == null ||
+        orderNumber.isEmpty ||
+        customerId != payload['customerId'] ||
+        response['saleCategory'] != payload['saleCategory'] ||
+        (fromStatus &&
+            (response['status'] != 'Found' ||
+                response['requestReference'] != reference))) {
+      throw const FormatException(
+          'Missing or mismatched order creation identity');
     }
     setState(() {
       savedOrderId = orderId;
@@ -1010,11 +1081,14 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     }
     if (saveState != SalesSaveState.pendingVerification) return;
     _createConnectivitySubscription ??= (widget.connectivityChanges ??
-        Connectivity().onConnectivityChanged).listen((results) {
+            Connectivity().onConnectivityChanged)
+        .listen((results) {
       if (results.any((result) => result != ConnectivityResult.none)) {
         _verifyPendingCreate(connectionChanged: true);
       }
-    }, onError: (Object error) => debugPrint('Order connectivity monitor: $error'));
+    },
+            onError: (Object error) =>
+                debugPrint('Order connectivity monitor: $error'));
     setState(() {
       saveState = SalesSaveState.verifying;
       _createRetryAvailable = false;
@@ -1022,11 +1096,18 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     unawaited(_readCreateStatus(payload, 0));
   }
 
-  Future<void> _readCreateStatus(Map<String, dynamic> payload, int attempt) async {
-    final query = Uri(queryParameters: {'requestReference': payload['requestReference'] as String}).query;
+  Future<void> _readCreateStatus(
+      Map<String, dynamic> payload, int attempt) async {
+    final query = Uri(queryParameters: {
+      'requestReference': payload['requestReference'] as String
+    }).query;
     try {
-      final status = await _api.getObject('/orders/create-status?$query').timeout(_createStatusTimeout);
-      if (!mounted || !_verifyingCreate || !identical(payload, _pendingCreatePayload)) return;
+      final status = await _api
+          .getObject('/orders/create-status?$query')
+          .timeout(_createStatusTimeout);
+      if (!mounted ||
+          !_verifyingCreate ||
+          !identical(payload, _pendingCreatePayload)) return;
       await _acceptCreatedOrder(status, payload, fromStatus: true);
       return;
     } catch (error) {
@@ -1034,7 +1115,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         debugPrint('Order create status remains unknown: $error');
       }
     }
-    if (!mounted || !_verifyingCreate || !identical(payload, _pendingCreatePayload)) return;
+    if (!mounted ||
+        !_verifyingCreate ||
+        !identical(payload, _pendingCreatePayload)) return;
     if (attempt < _createStatusRetryDelays.length) {
       _createStatusTimer = Timer(_createStatusRetryDelays[attempt],
           () => unawaited(_readCreateStatus(payload, attempt + 1)));
@@ -1114,7 +1197,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         if (original == null) continue;
         final patch = <String, dynamic>{};
         if (_pieceCanEditDetails(index)) {
-            final productTypeId = _productTypeIdForPiece(index);
+          final productTypeId = _productTypeIdForPiece(index);
           if (productTypeId != null &&
               productTypeId != (original['productTypeId'] as num?)?.toInt()) {
             patch['productTypeId'] = productTypeId;
@@ -1174,13 +1257,13 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         addedPieces.add({
           'addOperationId': _addOperationIdsByIndex[index],
           'productTypeId': productTypeId,
-          'officialMeasurements':
-              quote?.officialMeasurements ?? _officialPricingMeasurements(index),
+          'officialMeasurements': quote?.officialMeasurements ??
+              _officialPricingMeasurements(index),
           'measurementCostQuoteVersion': quote?.measurementCostQuoteVersion,
           'fabricCode': fabricCode,
           'fabricType': _nullableText(fabricTypeControllers[index]),
           'fabricColor': _nullableText(fabricColorControllers[index]),
-            'measurements': _legacyPricingMeasurements(index),
+          'measurements': _legacyPricingMeasurements(index),
           'catalogNumber': _nullableText(catalogNumberControllers[index]),
           'request1': _nullableText(notes1Controllers[index]),
           'request2': _nullableText(notes2Controllers[index]),
@@ -1293,7 +1376,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   Future<void> _prepareOrder() async {
     if (!customerFound ||
         currentCustomerId <= 0 ||
-        phoneController.text.trim() != currentCustomerPhone ||
+        (phoneController.text.trim() != currentCustomerPhone &&
+            phoneController.text.trim() !=
+                CustomerPhonePrivacy.maskForDisplay(currentCustomerPhone)) ||
         customerNameController.text.trim() != currentCustomerName ||
         customerCodeController.text.trim() != currentCustomerCode) {
       _showMessage('تحقق من اختيار العميل وبياناته قبل حفظ الطلب.');
@@ -1341,7 +1426,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     }
     final items = <Map<String, dynamic>>[];
     for (var index = 0; index < pieceTypes.length; index++) {
-        final productTypeId = _productTypeIdForPiece(index);
+      final productTypeId = _productTypeIdForPiece(index);
       if (productTypeId == null || productTypeId <= 0) {
         _showMessage('تعذر إنشاء الطلب: نوع القطعة غير مرتبط بمعرف رسمي.');
         return;
@@ -1377,7 +1462,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       final request1 = _nullableText(notes1Controllers[index]);
       final request2 = _nullableText(notes2Controllers[index]);
       final specialRequest = _nullableText(specialRequestsControllers[index]);
-        final measurementMap =
+      final measurementMap =
           Map<String, dynamic>.from(_legacyPricingMeasurements(index));
       if (catalogNumber.isNotEmpty) {
         measurementMap['_catalogNumber'] = catalogNumber;
@@ -1480,8 +1565,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
 
   Future<int?> _resolveOfficialAdvanceCashAccount() async {
     try {
-      final generalCashAccount =
-          await _generalCashAccountState.ensureLoaded();
+      final generalCashAccount = await _generalCashAccountState.ensureLoaded();
       if (generalCashAccount == null) {
         if (mounted) {
           setState(() =>
@@ -1638,7 +1722,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         totalConsumption == null) {
       return;
     }
-    bool isCurrent() => _isCurrentDraft(epoch, pieceIndex) &&
+    bool isCurrent() =>
+        _isCurrentDraft(epoch, pieceIndex) &&
         version == _pricingVersions[pieceIndex];
     const unavailable = 'تعذر الاتصال بمحرك التسعير المركزي.';
     _SalesPricingQuote quote;
@@ -1665,7 +1750,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
           }),
         );
         if (!isCurrent()) return;
-        final decoded = response.body.isEmpty ? null : jsonDecode(response.body);
+        final decoded =
+            response.body.isEmpty ? null : jsonDecode(response.body);
         if (response.statusCode >= 200 &&
             response.statusCode < 300 &&
             decoded is Map<String, dynamic>) {
@@ -1692,20 +1778,27 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   static const _pricingFieldPrefix = '_officialPricingField:';
 
   Map<String, String> _legacyPricingMeasurements(int index) => {
-        for (final entry in (measurementValuesByType[_pieceMeasurementKey(index)] ??
-                const <String, String>{})
-            .entries)
-          if (!entry.key.startsWith(_pricingFieldPrefix)) entry.key: entry.value,
+        for (final entry
+            in (measurementValuesByType[_pieceMeasurementKey(index)] ??
+                    const <String, String>{})
+                .entries)
+          if (!entry.key.startsWith(_pricingFieldPrefix))
+            entry.key: entry.value,
       };
 
   List<Map<String, num>> _officialPricingMeasurements(int index) {
-    final values = measurementValuesByType[_pieceMeasurementKey(index)] ?? const {};
+    final values =
+        measurementValuesByType[_pieceMeasurementKey(index)] ?? const {};
     final results = <Map<String, num>>[];
     for (final entry in values.entries) {
       if (!entry.key.startsWith(_pricingFieldPrefix)) continue;
       final id = int.tryParse(entry.key.substring(_pricingFieldPrefix.length));
       final value = num.tryParse(entry.value.replaceAll(',', '.'));
-      if (id != null && id > 0 && value != null && value.isFinite && value >= 0) {
+      if (id != null &&
+          id > 0 &&
+          value != null &&
+          value.isFinite &&
+          value >= 0) {
         results.add({'measurementFieldId': id, 'value': value});
       }
     }
@@ -1719,7 +1812,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
           '$_baseUrl/pricing-engine/tailoring-measurements/$productTypeId'));
       if (response.statusCode == 200) {
         final body = jsonDecode(response.body);
-        if (body is List) return body.whereType<Map<String, dynamic>>().toList();
+        if (body is List)
+          return body.whereType<Map<String, dynamic>>().toList();
       }
     } catch (_) {
       return null;
@@ -1727,7 +1821,11 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     return null;
   }
 
-  Future<({List<Map<String, num>> officialMeasurements, String? blockingReason})>
+  Future<
+          ({
+            List<Map<String, num>> officialMeasurements,
+            String? blockingReason
+          })>
       _resolveMeasurementsForPricingQuote(int index, int productTypeId) async {
     if (_pieceIdsByIndex[index] != null) {
       return (
@@ -1849,12 +1947,20 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     }
   }
 
+  String _fullCustomerPhoneSearchTerm(String term) {
+    final normalized = term.trim();
+    if (normalized.isEmpty) return '';
+    final masked = CustomerPhonePrivacy.maskForDisplay(currentCustomerPhone);
+    return normalized == masked ? currentCustomerPhone.trim() : normalized;
+  }
+
   void _fillCustomerControllers() {
     customerNameController.text = currentCustomerName;
     customerCodeController.text = currentCustomerCode;
     customerIdController.text =
         currentCustomerId > 0 ? '$currentCustomerId' : '';
-    phoneController.text = currentCustomerPhone;
+    phoneController.text =
+        CustomerPhonePrivacy.maskForDisplay(currentCustomerPhone);
     currentPointsController.text = currentPoints;
     accumulatedPointsController.text = accumulatedPoints;
     treeCustomerCountController.text = treeCustomerCount;
@@ -1887,19 +1993,26 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     final epoch = _draftEpoch;
     final raw = await _queueSessionStorage(
         () => _sessionStorage.read(key: _activeSessionStorageKey));
-    if (!mounted || epoch != _draftEpoch || raw == null || raw.trim().isEmpty) return false;
+    if (!mounted || epoch != _draftEpoch || raw == null || raw.trim().isEmpty)
+      return false;
     final decoded = jsonDecode(raw);
-    if (decoded is! Map<String, dynamic>) throw const FormatException('Invalid sales session');
+    if (decoded is! Map<String, dynamic>)
+      throw const FormatException('Invalid sales session');
     if (decoded['saveState'] == SalesSaveState.savedLocked.name) {
       await _clearPersistedSession();
       return false;
     }
-    if (decoded['schemaVersion'] != 2) throw const FormatException('Unsupported sales session');
+    if (decoded['schemaVersion'] != 2)
+      throw const FormatException('Unsupported sales session');
     final draft = _SalesDraft.fromJson(decoded);
     final payload = draft.createPayload;
-    if (payload != null && (draft.requestReference == null || draft.requestReference!.trim().isEmpty ||
-        draft.requestReference != payload['requestReference'] || draft.customerId <= 0 ||
-        draft.customerId != payload['customerId'] || payload['saleCategory'] != 'TailoringOrder')) {
+    if (payload != null &&
+        (draft.requestReference == null ||
+            draft.requestReference!.trim().isEmpty ||
+            draft.requestReference != payload['requestReference'] ||
+            draft.customerId <= 0 ||
+            draft.customerId != payload['customerId'] ||
+            payload['saleCategory'] != 'TailoringOrder')) {
       throw const FormatException('Inconsistent pending order identity');
     }
     setState(() {
@@ -1943,8 +2056,13 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       () => _sessionStorage.delete(key: _activeSessionStorageKey));
 
   Future<void> _persistEditableSessionQuietly() async {
-    if (_isTailoringEdit || _isInitialLoading || _savingOrder ||
-        _pendingCreatePayload != null || saveState == SalesSaveState.savedLocked) return;
+    if (_isTailoringEdit ||
+        _isInitialLoading ||
+        _savingOrder ||
+        _pendingCreatePayload != null ||
+        saveState == SalesSaveState.savedLocked) {
+      return;
+    }
     try {
       await _saveCurrentSessionToStorage();
     } catch (error) {
@@ -2017,7 +2135,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     customerCodeController.text = draft.customerCode;
     customerIdController.text =
         draft.customerId == 0 ? '' : '${draft.customerId}';
-    phoneController.text = draft.phone;
+    phoneController.text = CustomerPhonePrivacy.maskForDisplay(draft.phone);
     referrerController.text = draft.referrer;
     relationshipController.text = draft.relationship;
     currentPoints = '0';
@@ -2170,7 +2288,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       if (!_isCurrentDraft(epoch, pieceIndex) ||
           pieceIndex >= pieceTypes.length ||
           version != _expectedLoyaltyPointVersions[pieceIndex] ||
-            _productTypeIdForPiece(pieceIndex) != productTypeId) {
+          _productTypeIdForPiece(pieceIndex) != productTypeId) {
         return;
       }
       _updatePieceViewState(pieceIndex, () {
@@ -2477,8 +2595,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       ..addAll(nextCodes);
     _officialPieceTypeOptions
       ..clear()
-      ..addAll(
-          nextProductTypeIds.isNotEmpty ? nextProductTypeIds.keys : _fallbackPieceTypeOptions);
+      ..addAll(nextProductTypeIds.isNotEmpty
+          ? nextProductTypeIds.keys
+          : _fallbackPieceTypeOptions);
     _productTypeIdsByType
       ..clear()
       ..addAll(nextProductTypeIds);
@@ -2570,6 +2689,11 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     final epoch = _draftEpoch;
     final customerId = currentCustomerId;
     if (!_isCurrentDraft(epoch)) return;
+    if (mounted && customerId > 0 && !_customerMeasurementsLoading) {
+      setState(() => _customerMeasurementsLoading = true);
+    } else if (mounted && customerId <= 0 && _customerMeasurementsLoading) {
+      setState(() => _customerMeasurementsLoading = false);
+    }
     final requestVersion = ++_measurementRequestVersion;
     final indexes = pieceIndex == null
         ? List<int>.generate(pieceTypes.length, (index) => index)
@@ -2607,6 +2731,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
           Uri.parse('$_baseUrl/customers/$customerId/measurements'),
         );
         if (response.statusCode >= 200 && response.statusCode < 300) {
+          if (_isCurrentDraft(epoch) && customerId == currentCustomerId) {
+            _loadedMeasurementCustomerId = customerId;
+          }
           final decoded = jsonDecode(response.body);
           if (decoded is List) {
             for (final item in decoded.whereType<Map<String, dynamic>>()) {
@@ -2639,6 +2766,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       for (final index in indexes) {
         if (isCurrent(index)) await _calculateConsumption(index);
       }
+    }
+    if (mounted && _isCurrentDraft(epoch) && customerId == currentCustomerId) {
+      setState(() => _customerMeasurementsLoading = false);
     }
   }
 
@@ -2962,7 +3092,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
             ),
           ),
           onPressed: !_isTailoringEdit &&
-              !_writingSavedMarker &&
+                  !_writingSavedMarker &&
                   (_draftEditable || saveState == SalesSaveState.savedLocked)
               ? _startNewSession
               : null,
@@ -3157,16 +3287,22 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                 ? Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      SizedBox.square(dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: theme.colorScheme.onPrimary)),
+                      SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: theme.colorScheme.onPrimary)),
                       const SizedBox(width: 8),
-                      Text(saveState == SalesSaveState.updating ? 'جارٍ تحديث الطلب' : 'جارٍ حفظ الطلب'),
+                      Text(saveState == SalesSaveState.updating
+                          ? 'جارٍ تحديث الطلب'
+                          : 'جارٍ حفظ الطلب'),
                     ],
                   )
                 : Text(switch (saveState) {
                     SalesSaveState.verifying => 'جارٍ التحقق من حفظ الطلب',
                     SalesSaveState.pendingVerification => 'إعادة محاولة الحفظ',
-                    SalesSaveState.createRejected => 'تعذر حفظ الطلب — إعادة المحاولة',
+                    SalesSaveState.createRejected =>
+                      'تعذر حفظ الطلب — إعادة المحاولة',
                     SalesSaveState.savedLocked => 'تم حفظ الطلب',
                     SalesSaveState.savedEdit => 'تحديث الطلب',
                     _ => 'حفظ الطلب',
@@ -3185,8 +3321,11 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
             saveState != SalesSaveState.savedLocked)) {
       return;
     }
-    if (saveState == SalesSaveState.savedLocked && _pendingCreatePayload != null &&
-        !await _persistCreatedOrder()) return;
+    if (saveState == SalesSaveState.savedLocked &&
+        _pendingCreatePayload != null &&
+        !await _persistCreatedOrder()) {
+      return;
+    }
     if (!mounted) return;
     if (saveState == SalesSaveState.savedEdit) {
       saveState = SalesSaveState.savedLocked;
@@ -3214,12 +3353,15 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       number: number,
       customerId: currentCustomerId,
       customerFound: customerFound &&
-          phoneController.text.trim() == currentCustomerPhone &&
+          currentCustomerPhone.isNotEmpty &&
+          (phoneController.text.trim() == currentCustomerPhone ||
+              phoneController.text.trim() ==
+                  CustomerPhonePrivacy.maskForDisplay(currentCustomerPhone)) &&
           customerNameController.text.trim() == currentCustomerName &&
           customerCodeController.text.trim() == currentCustomerCode,
       customerName: customerNameController.text,
       customerCode: customerCodeController.text,
-      phone: phoneController.text,
+      phone: currentCustomerPhone,
       referrer: referrerController.text,
       relationship: relationshipController.text,
       total: totalAmountController.text,
@@ -3261,6 +3403,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
 
   void _clearCurrentSession() {
     _invalidateDraftWork();
+    _loadedMeasurementCustomerId = 0;
+    _customerMeasurementsLoading = false;
     saveState = SalesSaveState.draft;
     savedOrderId = null;
     savedOrderNumber = null;
@@ -3941,8 +4085,10 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         }
       }
     }
-    if (!mounted || !_isCurrentDraft(epoch, pieceIndex) ||
-        customerId != currentCustomerId || pieceType != pieceTypes[pieceIndex]) {
+    if (!mounted ||
+        !_isCurrentDraft(epoch, pieceIndex) ||
+        customerId != currentCustomerId ||
+        pieceType != pieceTypes[pieceIndex]) {
       return;
     }
     final values = await AppNavigation.push<Map<String, String>>(
@@ -3976,7 +4122,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       );
       final previousConsumption = _successfulConsumptionInputs[pieceIndex];
       await _calculateConsumption(pieceIndex);
-        if (_isCurrentDraft(epoch, pieceIndex) &&
+      if (_isCurrentDraft(epoch, pieceIndex) &&
           (pricingFields.isNotEmpty || _pricingQuotes[pieceIndex] == null) &&
           previousConsumption == _successfulConsumptionInputs[pieceIndex]) {
         await _schedulePricing(pieceIndex);
@@ -4284,8 +4430,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                           fieldKey: 'quantity',
                           contentPadding: row1ContentPadding,
                           focusNode: _pieceFocusNodes[pieceIndex].quantity,
-                          onSubmitted: (_) =>
-                              _advanceFromQuantity(pieceIndex),
+                          onSubmitted: (_) => _advanceFromQuantity(pieceIndex),
                           onChanged: (_) {
                             _invalidatePricing(pieceIndex);
                             _updateCurrentOrderPoints();
@@ -4554,8 +4699,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   }
 
   void _advanceFromQuantity(int pieceIndex) {
-    final quantity =
-        int.tryParse(quantityControllers[pieceIndex].text.trim());
+    final quantity = int.tryParse(quantityControllers[pieceIndex].text.trim());
     if (quantity == null || quantity <= 0) {
       _showMessage('أدخل عدد قطع صحيحاً قبل المتابعة.');
       _requestFocusAfterFrame(_pieceFocusNodes[pieceIndex].quantity);
@@ -4589,10 +4733,10 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   Widget _pricingStatusField(BuildContext context, int pieceIndex) {
     final quote = _pricingQuotes[pieceIndex];
     final text = quote == null
-      ? 'بانتظار المعاينة'
+        ? 'بانتظار المعاينة'
         : quote.isReady
             ? quote.finalPriceTotal.toStringAsFixed(2)
-        : 'غير جاهز';
+            : 'غير جاهز';
     return InputDecorator(
       decoration: _pieceDecoration(context, 'سعر البيع').copyWith(
         contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
@@ -4635,8 +4779,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
             _pieceDecoration(context, label, contentPadding: contentPadding),
         keyboardType: number ? TextInputType.number : null,
         textInputAction: TextInputAction.next,
-        onSubmitted:
-            onSubmitted ?? (_) => FocusScope.of(context).nextFocus(),
+        onSubmitted: onSubmitted ?? (_) => FocusScope.of(context).nextFocus(),
         style: Theme.of(context)
             .textTheme
             .bodySmall
@@ -4894,8 +5037,9 @@ class _SalesPricingQuote {
           (json['pieceProfitValuePerPiece'] as num?)?.toDouble() ?? 0,
       globalProfitValuePerPiece:
           (json['globalProfitValuePerPiece'] as num?)?.toDouble() ?? 0,
-        officialMeasurements: officialMeasurements,
-        measurementCostQuoteVersion: json['measurementCostQuoteVersion'] as String?,
+      officialMeasurements: officialMeasurements,
+      measurementCostQuoteVersion:
+          json['measurementCostQuoteVersion'] as String?,
     );
   }
 

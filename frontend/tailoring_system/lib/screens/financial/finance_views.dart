@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/app_navigation.dart';
+import '../../core/customer_phone_privacy.dart';
 import '../../core/finance_ui_text.dart';
 import '../../core/theme/app_breakpoints.dart';
 import 'package:uuid/uuid.dart';
@@ -1854,7 +1855,9 @@ class _CustomerSuggestionList extends StatelessWidget {
                     dense: true,
                     leading: const Icon(Icons.person_outline),
                     title: Text('$code  $name'),
-                    subtitle: phone.isEmpty ? null : Text(phone),
+                    subtitle: phone.isEmpty
+                        ? null
+                        : Text(CustomerPhonePrivacy.maskForDisplay(phone)),
                     onTap: () => onSelected(customer));
               })));
 }
@@ -1872,7 +1875,9 @@ class _SelectedCustomerPanel extends StatelessWidget {
         child: ListTile(
             leading: const Icon(Icons.account_circle_outlined),
             title: Text(name),
-            subtitle: Text('الكود: $code  |  الهاتف: $phone'),
+            subtitle: Text(
+              'الكود: $code  |  الهاتف: ${CustomerPhonePrivacy.maskForDisplay(phone)}',
+            ),
             trailing: IconButton(
                 tooltip: 'مسح الاختيار',
                 onPressed: onClear,

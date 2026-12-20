@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 import '../core/app_navigation.dart';
+import '../core/customer_phone_privacy.dart';
+import '../core/environment_config.dart';
 import '../core/ui_palette.dart';
 import '../services/auth_state.dart';
 import '../services/theme_state.dart';
@@ -1276,7 +1278,7 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
                                       Expanded(
                                           child: Text(
                                         matchType == 'Customer'
-                                            ? '${(match['customerName'] ?? 'عميل غير مسمى')}\nكود العميل: ${(match['customerCode'] ?? '-')}\nرقم الهاتف: ${(match['phoneNumber'] ?? '-')}\nالحساب الأساسي: ${primary.isEmpty ? 'لا' : 'نعم'}\nالعلاقات المُدارة: ${managed.length}'
+                                            ? '${(match['customerName'] ?? 'عميل غير مسمى')}\nكود العميل: ${(match['customerCode'] ?? '-')}\nرقم الهاتف: ${CustomerPhonePrivacy.maskForDisplay(match['phoneNumber']?.toString())}\nالحساب الأساسي: ${primary.isEmpty ? 'لا' : 'نعم'}\nالعلاقات المُدارة: ${managed.length}'
                                             : '${(match['officialName'] ?? match['fullName'] ?? 'غير مسمى')}\n${matchType == 'Employee' ? 'كود الموظف' : 'كود المورد'}: ${matchOfficialId.isEmpty ? '-' : matchOfficialId}\nرقم الهاتف: ${(match['phoneNumber'] ?? '-')}\nاسم المستخدم: ${(match['username'] ?? '-')}\nحالة حساب الجوال: ${(match['mobileAccountIsActive'] == true ? 'نشط' : 'غير نشط')}',
                                       )),
                                     ]),
@@ -1447,7 +1449,7 @@ class MeasurementsSettingsScreen extends StatefulWidget {
 
 class _MeasurementsSettingsScreenState
     extends State<MeasurementsSettingsScreen> {
-  static const String _baseUrl = 'http://127.0.0.1:5093';
+  static final String _baseUrl = EnvironmentConfig.apiBaseUrl;
 
   bool _loading = true;
   bool _saving = false;

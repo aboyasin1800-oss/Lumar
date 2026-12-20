@@ -12,9 +12,11 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/customer_phone_privacy.dart';
 import '../core/measurement_snapshot.dart';
 import '../core/tailoring_order_documents_printing.dart';
 import '../core/document_printing.dart';
+import '../core/environment_config.dart';
 import '../core/ui_palette.dart';
 import '../repositories/finance_repository.dart';
 import '../services/auth_state.dart';
@@ -404,8 +406,9 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
 
   Future<void> _restorePendingBulk() async {
     try {
-      final raw =
-          await _secureStorage.read(key: 'lumar_pending_measurement_card_bulk');
+      final raw = await _secureStorage.read(
+        key: EnvironmentConfig.storageKey('pending_measurement_card_bulk'),
+      );
       if (raw == null || raw.trim().isEmpty || !mounted) return;
       Map<String, dynamic> decoded;
       try {
@@ -548,11 +551,12 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
       'remainingToPrint': remaining.map((page) => page.toJson()).toList(),
     });
     await _secureStorage.write(
-      key: 'lumar_pending_measurement_card_bulk',
+      key: EnvironmentConfig.storageKey('pending_measurement_card_bulk'),
       value: payload,
     );
-    final verified =
-        await _secureStorage.read(key: 'lumar_pending_measurement_card_bulk');
+    final verified = await _secureStorage.read(
+      key: EnvironmentConfig.storageKey('pending_measurement_card_bulk'),
+    );
     if (verified != payload) {
       throw Exception('فشل التحقق من حفظ دفعة الطباعة المحلية.');
     }
@@ -578,7 +582,9 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
     _pendingBackendConfirmation = const [];
     _remainingToPrint = const [];
     _pendingBulkRestoreError = null;
-    await _secureStorage.delete(key: 'lumar_pending_measurement_card_bulk');
+    await _secureStorage.delete(
+      key: EnvironmentConfig.storageKey('pending_measurement_card_bulk'),
+    );
   }
 
   @override
@@ -1381,7 +1387,10 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
       debugPrint(
         '[PrintTiming] TIME_BEFORE_LAYOUTPDF_MS=${bulkStopwatch.elapsedMilliseconds}',
       );
-      await Printing.layoutPdf(onLayout: (_) async => bytes);
+      await Printing.layoutPdf(
+        name: _PrintService.measurementFileName(pieces),
+        onLayout: (_) async => bytes,
+      );
       debugPrint(
         '[PrintTiming] LAYOUTPDF_RETURN_MS=${bulkLayoutStopwatch.elapsedMilliseconds}',
       );
@@ -1431,7 +1440,7 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
             : (isSelected ? UiPalette.primaryDark : UiPalette.surfaceCard);
         final secondaryText = order.customerPhone.trim().isEmpty
             ? 'بدون رقم هاتف'
-            : order.customerPhone;
+            : CustomerPhonePrivacy.maskForDisplay(order.customerPhone);
         final orderKind = order.isReadyMade ? 'إنتاج جاهز' : 'طلب تفصيل';
         final status = order.isCancelled ? 'ملغي' : orderKind;
 
@@ -2054,7 +2063,10 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
     final copyNumbers = resumable.map((page) => page.copyNumber).toList();
     final bytes = await _MeasurementCardPdfGenerator.generateMany(
         pieces, copyNumbers, _header);
-    await Printing.layoutPdf(onLayout: (_) async => bytes);
+    await Printing.layoutPdf(
+      name: _PrintService.measurementFileName(pieces),
+      onLayout: (_) async => bytes,
+    );
     await _persistPendingBulk(_pendingBulkBatchId!, resumable,
         status: 'printDialogReturned');
     await _showBulkOutcomeDialog(_pendingBulkBatchId!, resumable);
@@ -2337,6 +2349,53 @@ enum _PrintTarget {
 }
 
 class _PrintService {
+  static String measurementFileName(List<_OrderPieceDetail> pieces) {
+    if (pieces.isEmpty) {
+      return DocumentPrintSupport.buildPrintPdfFileName(
+        const [],
+        fallbackTitle: 'بطاقات القياسات',
+      );
+    }
+
+    if (pieces.length == 1) {
+      final piece = pieces.first;
+      return DocumentPrintSupport.buildPrintPdfFileName(
+        [
+          piece.customerName,
+          piece.pieceType,
+          piece.orderNumber,
+          piece.trackingCode,
+        ],
+        fallbackTitle: 'بطاقة القياسات',
+      );
+    }
+
+    String? commonValue(String Function(_OrderPieceDetail piece) read) {
+      final unavailable = const {
+        '-',
+        'غير محدد',
+        'غير معروف',
+        'غير متاح',
+      };
+      final value = read(pieces.first).trim();
+      if (value.isEmpty || unavailable.contains(value)) return null;
+      if (pieces.any((piece) => read(piece).trim() != value)) return null;
+      return value;
+    }
+
+    final commonParts = [
+      commonValue((piece) => piece.customerName),
+      commonValue((piece) => piece.pieceType),
+      commonValue((piece) => piece.orderNumber),
+      commonValue((piece) => piece.trackingCode),
+    ].whereType<String>().toList();
+
+    return DocumentPrintSupport.buildPrintPdfFileName(
+      commonParts.isEmpty ? const ['بطاقات القياسات'] : commonParts,
+      fallbackTitle: 'بطاقات القياسات',
+    );
+  }
+
   static Future<void> execute({
     required BuildContext context,
     required _OrderPieceDetail piece,
@@ -2356,7 +2415,10 @@ class _PrintService {
         debugPrint(
           '[PrintTiming] TIME_BEFORE_LAYOUTPDF_MS=${stopwatch.elapsedMilliseconds}',
         );
-        await Printing.layoutPdf(onLayout: (_) => bytes);
+        await Printing.layoutPdf(
+          name: measurementFileName([piece]),
+          onLayout: (_) => bytes,
+        );
         debugPrint(
           '[PrintTiming] LAYOUTPDF_RETURN_MS=${stopwatch.elapsedMilliseconds}',
         );
@@ -2985,7 +3047,7 @@ class _TailoringOrdersPrintingTabState
                           child: ListTile(
                               title: Text(order.orderNumber),
                               subtitle: Text(
-                                  '${order.customerName} • ${order.customerPhone.isEmpty ? '-' : order.customerPhone}\n${order.orderStatus}'),
+                                  '${order.customerName} • ${order.customerPhone.isEmpty ? '-' : CustomerPhonePrivacy.maskForDisplay(order.customerPhone)}\n${order.orderStatus}'),
                               trailing: FilledButton.icon(
                                   onPressed: () async {
                                     final confirmed =

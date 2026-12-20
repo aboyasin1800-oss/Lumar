@@ -683,6 +683,14 @@ public sealed class ReadyMadeSalesRepository(
     {
         var productId = line.ImportedReadyMadeProductId
             ?? throw new InvalidOperationException("هوية المنتج المستورد مطلوبة لتكلفة البيع.");
+
+        const string findSql = "SELECT TOP (1) InventoryItemID FROM dbo.InventoryItems WITH (UPDLOCK, HOLDLOCK) WHERE ItemCode = @itemCode";
+        await using var find = new SqlCommand(findSql, connection, transaction);
+        find.Parameters.AddWithValue("@itemCode", line.TrackingCode);
+        var inventoryItemIdValue = await find.ExecuteScalarAsync(cancellationToken);
+        if (inventoryItemIdValue is not int inventoryItemId)
+            throw new InvalidOperationException("لا يوجد رصيد مخزون رسمي للمنتج المستورد؛ لن يتم ربط سجل تاريخي تلقائياً.");
+
         var operationalAmount = line.Quantity * line.UnitCost;
         var postingAmount = decimal.Round(operationalAmount, 2, MidpointRounding.AwayFromZero);
         var sourceOperationId = Guid.NewGuid();
@@ -714,13 +722,6 @@ public sealed class ReadyMadeSalesRepository(
             $"{orderNumber}:ImportedReadyMadeCost:{productId}",
             $"Imported ready-made sale cost for product {productId}",
             cancellationToken);
-
-        const string findSql = "SELECT TOP (1) InventoryItemID FROM dbo.InventoryItems WITH (UPDLOCK, HOLDLOCK) WHERE ItemCode = @itemCode";
-        await using var find = new SqlCommand(findSql, connection, transaction);
-        find.Parameters.AddWithValue("@itemCode", line.TrackingCode);
-        var value = await find.ExecuteScalarAsync(cancellationToken);
-        if (value is not int inventoryItemId)
-            throw new InvalidOperationException("لا يوجد رصيد مخزون رسمي للمنتج المستورد؛ لن يتم ربط سجل تاريخي تلقائياً.");
 
         const string updateInventorySql = @"
             UPDATE dbo.InventoryItems

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import '../../core/app_navigation.dart';
+import '../../core/customer_phone_privacy.dart';
 import '../../core/ui_palette.dart';
 import '../../services/auth_state.dart';
 import 'order_delivery_screen.dart';
@@ -277,7 +278,7 @@ class _DeliveryDashboardScreenState extends State<DeliveryDashboardScreen>
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                'الهاتف: ${order.phoneNumber.isEmpty ? 'غير محدد' : order.phoneNumber}',
+                                'الهاتف: ${order.phoneNumber.isEmpty ? 'غير محدد' : CustomerPhonePrivacy.maskForDisplay(order.phoneNumber)}',
                                 style: UiPalette.adaptiveTextStyle(
                                   context,
                                   backgroundColor: UiPalette.surfaceCard,

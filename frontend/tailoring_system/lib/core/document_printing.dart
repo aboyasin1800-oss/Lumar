@@ -9,6 +9,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import 'environment_config.dart';
+
 class DocumentPrintHeader {
   const DocumentPrintHeader({
     required this.useImage,
@@ -155,6 +157,46 @@ class DocumentPrintSupport {
     return '';
   }
 
+  static String buildPrintPdfFileName(
+    Iterable<Object?> parts, {
+    String fallbackTitle = 'مستند',
+  }) {
+    final unavailableParts = const {
+      '-',
+      'غير محدد',
+      'غير معروف',
+      'غير متاح',
+    };
+    final values = parts
+        .map((value) => value?.toString().trim() ?? '')
+        .where((value) => value.isNotEmpty && !unavailableParts.contains(value))
+        .toList();
+
+    var baseName = values.isEmpty ? fallbackTitle.trim() : values.join(' - ');
+    baseName = baseName
+        .replaceAll(RegExp(r'[<>:"/\\|?*\u0000-\u001F]'), '')
+        .replaceAll(RegExp(r'[. ]+$'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+
+    if (baseName.isEmpty) {
+      baseName = fallbackTitle.trim();
+    }
+    if (baseName.isEmpty) {
+      baseName = 'مستند';
+    }
+
+    baseName = baseName.replaceFirst(
+      RegExp(r'\.pdf$', caseSensitive: false),
+      '',
+    );
+    if (baseName.length > 240) {
+      baseName = baseName.substring(0, 240).trimRight();
+    }
+
+    return '$baseName.pdf';
+  }
+
   static List<List<MapEntry<String, dynamic>>> buildMeasurementGridRows(
     Map<String, dynamic> measurements,
   ) {
@@ -276,7 +318,7 @@ class DocumentPrintSupport {
     try {
       final directory = await getApplicationSupportDirectory();
       final file = File(
-        '${directory.path}${Platform.pathSeparator}lumar_print_header_settings.json',
+        '${directory.path}${Platform.pathSeparator}${EnvironmentConfig.localCacheFileName('print_header_settings.json')}',
       );
       if (!await file.exists()) return null;
       final decoded = jsonDecode(await file.readAsString());
@@ -296,7 +338,7 @@ class DocumentPrintSupport {
     try {
       final directory = await getApplicationSupportDirectory();
       final file = File(
-        '${directory.path}${Platform.pathSeparator}lumar_print_header_settings.json',
+        '${directory.path}${Platform.pathSeparator}${EnvironmentConfig.localCacheFileName('print_header_settings.json')}',
       );
       await file.writeAsString(jsonEncode(entries), flush: true);
     } catch (_) {
@@ -346,7 +388,7 @@ class DocumentPrintSupport {
     try {
       final directory = await getApplicationSupportDirectory();
       final file = File(
-        '${directory.path}${Platform.pathSeparator}lumar_print_header_settings.json',
+        '${directory.path}${Platform.pathSeparator}${EnvironmentConfig.localCacheFileName('print_header_settings.json')}',
       );
       if (await file.exists()) await file.delete();
     } catch (_) {
@@ -456,10 +498,7 @@ class DocumentPrintSupport {
         final cached = await _readCachedHeaderImage(safe);
         if (cached != null) return cached;
 
-        final baseUrl = const String.fromEnvironment(
-          'LUMAR_API_URL',
-          defaultValue: 'http://127.0.0.1:5093',
-        );
+        final baseUrl = EnvironmentConfig.apiBaseUrl;
         final normalized = safe.startsWith('/') ? safe : '/$safe';
         final response = await http.get(Uri.parse('$baseUrl$normalized'));
         if (response.statusCode >= 200 && response.statusCode < 300) {
@@ -489,13 +528,13 @@ class DocumentPrintSupport {
     try {
       final directory = await getApplicationSupportDirectory();
       final keyFile = File(
-        '${directory.path}${Platform.pathSeparator}lumar_print_header_image.key',
+        '${directory.path}${Platform.pathSeparator}${EnvironmentConfig.localCacheFileName('print_header_image.key')}',
       );
       if (!await keyFile.exists()) return null;
       if ((await keyFile.readAsString()).trim() != imageValue) return null;
 
       final imageFile = File(
-        '${directory.path}${Platform.pathSeparator}lumar_print_header_image.bin',
+        '${directory.path}${Platform.pathSeparator}${EnvironmentConfig.localCacheFileName('print_header_image.bin')}',
       );
       if (!await imageFile.exists()) return null;
       return await imageFile.readAsBytes();
@@ -508,8 +547,8 @@ class DocumentPrintSupport {
     try {
       final directory = await getApplicationSupportDirectory();
       for (final name in [
-        'lumar_print_header_image.bin',
-        'lumar_print_header_image.key',
+        EnvironmentConfig.localCacheFileName('print_header_image.bin'),
+        EnvironmentConfig.localCacheFileName('print_header_image.key'),
       ]) {
         final file = File('${directory.path}${Platform.pathSeparator}$name');
         if (await file.exists()) await file.delete();
@@ -526,10 +565,10 @@ class DocumentPrintSupport {
     try {
       final directory = await getApplicationSupportDirectory();
       await File(
-        '${directory.path}${Platform.pathSeparator}lumar_print_header_image.bin',
+        '${directory.path}${Platform.pathSeparator}${EnvironmentConfig.localCacheFileName('print_header_image.bin')}',
       ).writeAsBytes(bytes, flush: true);
       await File(
-        '${directory.path}${Platform.pathSeparator}lumar_print_header_image.key',
+        '${directory.path}${Platform.pathSeparator}${EnvironmentConfig.localCacheFileName('print_header_image.key')}',
       ).writeAsString(imageValue, flush: true);
     } catch (_) {
       // Persistent image caching is optional.

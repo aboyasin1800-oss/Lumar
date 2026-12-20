@@ -121,6 +121,13 @@ class _UserGuideScreenState extends State<UserGuideScreen> {
   }
 
   Future<String> _readGuide() async {
+    if (Platform.isAndroid) {
+      throw FileSystemException(
+        'دليل الاستخدام النصي غير متاح على نسخة Android في هذه المرحلة.',
+        'AndroidUserGuide',
+      );
+    }
+
     final category =
         _categories.firstWhere((item) => item.title == _selectedCategory);
     final file = _findGuideFile(category.fileName);

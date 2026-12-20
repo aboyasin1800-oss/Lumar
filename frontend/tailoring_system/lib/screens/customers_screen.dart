@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../core/app_navigation.dart';
+import '../core/customer_phone_privacy.dart';
 import '../models/customer_creation_models.dart';
 import 'customer_details_screen.dart';
 import 'customers/customer_create_screen.dart';
@@ -164,7 +165,7 @@ class _CustomerPageState extends State<CustomerPage> {
     final fixedCode = RegExp(r'^C-[A-Z][0-9]{4}-[A-Z][0-9]{4}$')
         .hasMatch(code.text);
     final name = TextEditingController(text: customer['customerName']);
-    final phone = TextEditingController(text: customer['phoneNumber']);
+    final phone = TextEditingController();
     final address = TextEditingController(text: customer['address']);
     final notes = TextEditingController(text: customer['notes']);
     var active = customer['isActive'] ?? true;
@@ -173,7 +174,10 @@ class _CustomerPageState extends State<CustomerPage> {
       final payload = {
         'customerCode': code.text,
         'customerName': name.text,
-        'phoneNumber': phone.text,
+        'phoneNumber': CustomerPhonePrivacy.phoneForUpdate(
+          enteredPhone: phone.text,
+          existingPhone: customer['phoneNumber']?.toString(),
+        ),
         'address': address.text,
         'notes': notes.text,
         'isActive': active,
@@ -213,7 +217,11 @@ class _CustomerPageState extends State<CustomerPage> {
                                 _field(code, 'رمز العميل',
                                   required: true, readOnly: fixedCode),
                                 _field(name, 'اسم العميل', required: true),
-                                _field(phone, 'رقم الهاتف'),
+                                _field(
+                                  phone,
+                                  'رقم الهاتف',
+                                  hintText: 'الرقم الحالي مخفي؛ اتركه فارغاً للحفاظ عليه',
+                                ),
                                 _field(address, 'العنوان'),
                                 _field(notes, 'ملاحظات',
                                     lines: 3, onSubmitted: () => save(context)),
@@ -239,6 +247,7 @@ class _CustomerPageState extends State<CustomerPage> {
       {bool required = false,
       bool readOnly = false,
       int lines = 1,
+      String? hintText,
       VoidCallback? onSubmitted}) =>
       Padding(
           padding: const EdgeInsets.only(bottom: 10),
@@ -419,7 +428,9 @@ class _CustomerPageState extends State<CustomerPage> {
                                           customerId: customerId)),
                                   title: Text(
                                       '${item['customerCode'] ?? '-'}  ${item['customerName'] ?? '-'}'),
-                                  subtitle: Text(item['phoneNumber'] ?? ''),
+                                  subtitle: Text(CustomerPhonePrivacy.maskForDisplay(
+                                    item['phoneNumber']?.toString(),
+                                  )),
                                   trailing: Wrap(spacing: 4, children: [
                                     IconButton(
                                         tooltip: 'شجرة الإحالة',
@@ -512,7 +523,9 @@ class _CustomerSuggestions extends StatelessWidget {
                         dense: true,
                         leading: const Icon(Icons.person_search_outlined),
                         title: Text('$code  $name'),
-                        subtitle: phone.isEmpty ? null : Text(phone),
+                        subtitle: phone.isEmpty
+                            ? null
+                            : Text(CustomerPhonePrivacy.maskForDisplay(phone)),
                         onTap: () => onSelected(customer),
                       );
                     },

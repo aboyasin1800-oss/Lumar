@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../core/environment_config.dart';
+
 class AuthUser {
   const AuthUser({
     required this.userId,
@@ -46,11 +48,10 @@ class AuthState extends ChangeNotifier {
   static final AuthState instance = AuthState();
 
   AuthState({String? baseUrl})
-      : _baseUrl = baseUrl ??
-            const String.fromEnvironment('LUMAR_API_URL',
-                defaultValue: 'http://127.0.0.1:5093');
-  static const _tokenKey = 'lumar_auth_token';
-  static const _usernameKey = 'lumar_remembered_username';
+      : _baseUrl = baseUrl ?? EnvironmentConfig.apiBaseUrl;
+  static final _tokenKey = EnvironmentConfig.storageKey('auth_token');
+  static final _usernameKey =
+      EnvironmentConfig.storageKey('remembered_username');
   final String _baseUrl;
   final _storage = const FlutterSecureStorage();
   AuthUser? user;

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/customer_phone_privacy.dart';
 import '../../core/rl_ui_text.dart';
 import '../../core/ui_palette.dart';
 import '../../models/referral_models.dart';
@@ -121,8 +122,7 @@ class _ReferralTreeScreenState extends State<ReferralTreeScreen> {
     _searchDebounce?.cancel();
     _searchController.text = customer.customerName ??
         customer.customerCode ??
-        customer.phoneNumber ??
-        '';
+        CustomerPhonePrivacy.maskForDisplay(customer.phoneNumber);
     _customerSuggestions = const [];
     _suggestionsLoading = false;
     _expandedNodes.clear();
@@ -805,7 +805,7 @@ class _ReferralTreeScreenState extends State<ReferralTreeScreen> {
               subtitle: phone.isEmpty
                   ? null
                   : Text(
-                      phone,
+                      CustomerPhonePrivacy.maskForDisplay(phone),
                       style:
                           TextStyle(color: textColor.withValues(alpha: 0.72)),
                     ),

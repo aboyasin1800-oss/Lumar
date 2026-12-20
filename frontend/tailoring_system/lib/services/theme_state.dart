@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../core/environment_config.dart';
+
 enum AppThemePreference { light, dark, system }
 
 class ThemeState extends ChangeNotifier {
-  static const _storageKey = 'lumar_theme_preference';
+  static final _storageKey =
+      EnvironmentConfig.storageKey('theme_preference');
   final _storage = const FlutterSecureStorage();
   AppThemePreference _preference = AppThemePreference.system;
   bool initialized = false;

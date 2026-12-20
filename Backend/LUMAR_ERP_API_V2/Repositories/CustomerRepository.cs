@@ -289,6 +289,7 @@ public sealed class CustomerRepository(ReadOnlySqlConnectionFactory connections,
             WHERE searchFields.CustomerCode LIKE @term
                OR searchFields.CustomerName LIKE @term
                OR searchFields.PhoneNumber LIKE @term
+               OR (@phoneTerm <> N'' AND searchFields.PhoneNumber LIKE N'%' + @phoneTerm + N'%')
                OR searchFields.ParentCustomerCode LIKE @term
                OR searchFields.ReferralCode LIKE @term
                OR EXISTS (
@@ -298,6 +299,7 @@ public sealed class CustomerRepository(ReadOnlySqlConnectionFactory connections,
                       AND (
                            searchFields.CustomerCode LIKE N'%' + LOWER(words.value) + N'%'
                         OR searchFields.CustomerName LIKE N'%' + LOWER(words.value) + N'%'
+                        OR (@phoneTerm <> N'' AND searchFields.PhoneNumber LIKE N'%' + @phoneTerm + N'%')
                         OR searchFields.PhoneNumber LIKE N'%' + LOWER(words.value) + N'%'
                         OR searchFields.ParentCustomerCode LIKE N'%' + LOWER(words.value) + N'%'
                         OR searchFields.ReferralCode LIKE N'%' + LOWER(words.value) + N'%'
@@ -305,16 +307,16 @@ public sealed class CustomerRepository(ReadOnlySqlConnectionFactory connections,
                )
             ORDER BY
                 CASE
-                    WHEN searchFields.CustomerCode = @normalizedTerm
-                      OR searchFields.CustomerName = @normalizedTerm
-                      OR searchFields.PhoneNumber = @normalizedTerm
+                    WHEN searchFields.CustomerCode = @normalizedTerm THEN 0
+                    WHEN @phoneTerm <> N'' AND searchFields.PhoneNumber = @phoneTerm THEN 1
+                    WHEN searchFields.CustomerName = @normalizedTerm
                       OR searchFields.ParentCustomerCode = @normalizedTerm
-                      OR searchFields.ReferralCode = @normalizedTerm THEN 0
-                    WHEN searchFields.CustomerCode LIKE @prefixTerm
-                      OR searchFields.CustomerName LIKE @prefixTerm
-                      OR searchFields.PhoneNumber LIKE @prefixTerm
+                      OR searchFields.ReferralCode = @normalizedTerm THEN 2
+                    WHEN searchFields.CustomerCode LIKE @prefixTerm THEN 3
+                    WHEN @phoneTerm <> N'' AND searchFields.PhoneNumber LIKE @phoneTerm + N'%' THEN 4
+                    WHEN searchFields.CustomerName LIKE @prefixTerm
                       OR searchFields.ParentCustomerCode LIKE @prefixTerm
-                      OR searchFields.ReferralCode LIKE @prefixTerm THEN 1
+                      OR searchFields.ReferralCode LIKE @prefixTerm THEN 5
                     WHEN NOT EXISTS (
                         SELECT 1
                         FROM STRING_SPLIT(@normalizedTerm, N' ') words
@@ -322,12 +324,13 @@ public sealed class CustomerRepository(ReadOnlySqlConnectionFactory connections,
                           AND NOT (
                                searchFields.CustomerCode LIKE N'%' + LOWER(words.value) + N'%'
                             OR searchFields.CustomerName LIKE N'%' + LOWER(words.value) + N'%'
+                            OR (@phoneTerm <> N'' AND searchFields.PhoneNumber LIKE N'%' + @phoneTerm + N'%')
                             OR searchFields.PhoneNumber LIKE N'%' + LOWER(words.value) + N'%'
                             OR searchFields.ParentCustomerCode LIKE N'%' + LOWER(words.value) + N'%'
                             OR searchFields.ReferralCode LIKE N'%' + LOWER(words.value) + N'%'
                           )
-                    ) THEN 2
-                    ELSE 3
+                    ) THEN 6
+                    ELSE 7
                 END,
                 c.CustomerName,
                 c.CustomerID;
@@ -966,6 +969,7 @@ public sealed class CustomerRepository(ReadOnlySqlConnectionFactory connections,
     private async Task<IReadOnlyList<T>> QueryWithTextAsync<T>(string sql, Func<SqlDataReader, T> map, string term, CancellationToken cancellationToken)
     {
         var normalizedTerm = NormalizeSearchTerm(term);
+        var phoneTerm = NormalizePhoneSearchTerm(term) ?? string.Empty;
         try
         {
             await using var connection = connections.Create();
@@ -974,6 +978,7 @@ public sealed class CustomerRepository(ReadOnlySqlConnectionFactory connections,
             command.Parameters.AddWithValue("@term", $"%{normalizedTerm}%");
             command.Parameters.AddWithValue("@normalizedTerm", normalizedTerm);
             command.Parameters.AddWithValue("@prefixTerm", $"{normalizedTerm}%");
+            command.Parameters.AddWithValue("@phoneTerm", phoneTerm);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             var results = new List<T>();
             while (await reader.ReadAsync(cancellationToken)) results.Add(map(reader));
@@ -992,6 +997,22 @@ public sealed class CustomerRepository(ReadOnlySqlConnectionFactory connections,
 
     private static string NormalizeSearchTerm(string value) =>
         Regex.Replace(value.Trim(), @"\s+", " ").ToLowerInvariant();
+
+    private static string? NormalizePhoneSearchTerm(string value)
+    {
+        var trimmed = value.Trim();
+        if (string.IsNullOrEmpty(trimmed) || !Regex.IsMatch(trimmed, @"^[0-9+\s\-()]+$"))
+            return null;
+
+        var digits = new string(trimmed.Where(char.IsDigit).ToArray());
+        if (digits.Length < 7)
+            return null;
+        if (digits.StartsWith("00967", StringComparison.Ordinal))
+            return digits.Substring(5);
+        if (digits.StartsWith("967", StringComparison.Ordinal))
+            return digits.Substring(3);
+        return digits;
+    }
 
     private static bool IsExpectedSearchCancellation(SqlException exception) =>
         exception.Message.Contains("Operation canceled by user", StringComparison.OrdinalIgnoreCase) ||

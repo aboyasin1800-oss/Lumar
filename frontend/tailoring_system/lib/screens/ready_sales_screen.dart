@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
+import '../core/customer_phone_privacy.dart';
 import '../core/document_printing.dart';
 import '../services/general_cash_account_state.dart';
 import '../widgets/cash_account_picker.dart';
@@ -636,7 +637,9 @@ class _ReadySalesScreenState extends State<ReadySalesScreen> {
                     return ListTile(
                       dense: true,
                       title: Text(customer.name),
-                      subtitle: Text('${customer.code} | ${customer.phone}'),
+                      subtitle: Text(
+                        '${customer.code} | ${CustomerPhonePrivacy.maskForDisplay(customer.phone)}',
+                      ),
                       onTap: () => setState(() {
                         selectedCustomer = customer;
                         customerResults = const [];
@@ -754,7 +757,7 @@ class _ReadySalesScreenState extends State<ReadySalesScreen> {
           Text(customer.name,
               style: const TextStyle(fontWeight: FontWeight.bold)),
           Text('الكود: ${customer.code}'),
-          Text('الهاتف: ${customer.phone}'),
+          Text('الهاتف: ${CustomerPhonePrivacy.maskForDisplay(customer.phone)}'),
           Text(
               'النقاط: ${customer.points == null ? '-' : _plainNumber(customer.points!)}'),
           Text(

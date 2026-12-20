@@ -33,6 +33,8 @@ public sealed class SuppliersController(
             return BadRequest("بيانات المورد غير مكتملة.");
         var user = await userContext.GetCurrentUserAsync(cancellationToken);
         if (user is null) return Unauthorized();
+        if (!Es7PermissionPolicy.HasPermission(user, Es7Permission.PurchasingManage))
+            return StatusCode(StatusCodes.Status403Forbidden, "ليست لديك صلاحية إنشاء الموردين.");
         try
         {
             var created = await service.CreateAsync(request, cancellationToken);

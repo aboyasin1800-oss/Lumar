@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import '../core/app_navigation.dart';
+import '../core/customer_phone_privacy.dart';
 import '../core/ui_palette.dart';
 import '../services/auth_state.dart';
 import 'order_details_screen.dart';
@@ -391,7 +392,7 @@ class _CustomerSuggestions extends StatelessWidget {
                         customer.customerName ?? 'عميل ${customer.customerId}'),
                     subtitle: Text([
                       customer.customerCode,
-                      customer.phoneNumber,
+                      CustomerPhonePrivacy.maskForDisplay(customer.phoneNumber),
                     ].where((value) => value?.trim().isNotEmpty == true).join(' • ')),
                     onTap: () => onSelected(customer),
                   );

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../core/customer_phone_privacy.dart';
 import '../models/customer_models.dart';
 import '../repositories/customer_repository.dart';
 
@@ -119,7 +120,7 @@ class _CustomerDetailsScreenState extends State<CustomerDetailsScreen> {
                                               .titleLarge),
                                       const SizedBox(height: 4),
                                       Text(
-                                          '${_customerText(customer.code)}  •  ${_customerText(customer.phoneNumber)}'),
+                                          '${_customerText(customer.code)}  •  ${CustomerPhonePrivacy.maskForDisplay(customer.phoneNumber)}'),
                                     ])),
                             Chip(
                                 avatar: Icon(
@@ -139,7 +140,7 @@ class _CustomerDetailsScreenState extends State<CustomerDetailsScreen> {
                     _CustomerValue('كود العميل', _customerText(customer.code)),
                     _CustomerValue('الاسم', _customerText(customer.name)),
                     _CustomerValue(
-                        'الهاتف', _customerText(customer.phoneNumber)),
+                        'الهاتف', CustomerPhonePrivacy.maskForDisplay(customer.phoneNumber)),
                     _CustomerValue('العنوان', _customerText(customer.address),
                         width: 320),
                     _CustomerValue('نوع العلاقة',

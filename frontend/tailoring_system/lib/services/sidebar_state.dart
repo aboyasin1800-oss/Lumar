@@ -1,8 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../core/environment_config.dart';
+
 class SidebarState extends ChangeNotifier {
-  static const _storageKey = 'lumar_sidebar_visible';
+  static final _storageKey =
+      EnvironmentConfig.storageKey('sidebar_visible');
   final _storage = const FlutterSecureStorage();
   bool _isVisible = false;
   bool initialized = false;

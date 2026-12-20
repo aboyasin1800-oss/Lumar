@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/customer_phone_privacy.dart';
 import '../../core/rl_ui_text.dart';
 import '../../core/app_navigation.dart';
 import '../../core/ui_palette.dart';
@@ -457,7 +458,7 @@ class _CustomerSuggestions extends StatelessWidget {
                         if (customer.customerCode?.isNotEmpty == true)
                           customer.customerCode!,
                         if (customer.phoneNumber?.isNotEmpty == true)
-                          customer.phoneNumber!,
+                          CustomerPhonePrivacy.maskForDisplay(customer.phoneNumber),
                       ].join(' • ')),
                       onTap: () => onSelected(customer),
                     ),

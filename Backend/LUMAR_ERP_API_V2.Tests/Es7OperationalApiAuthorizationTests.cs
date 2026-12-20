@@ -26,6 +26,19 @@ public sealed class Es7OperationalApiAuthorizationTests
     }
 
     [Fact]
+    public async Task Purchasing_manager_is_forbidden_from_supplier_invoice()
+    {
+        var coordinator = new FakeSupplierFinancialCoordinator();
+        var controller = new SupplierFinancialOperationsController(coordinator, new FakeUserContext(User("Purchasing Manager")));
+
+        var result = await controller.CreateInvoice(InvoiceRequest(), CancellationToken.None);
+
+        var forbidden = Assert.IsType<ObjectResult>(result.Result);
+        Assert.Equal(StatusCodes.Status403Forbidden, forbidden.StatusCode);
+        Assert.False(coordinator.InvoiceCalled);
+    }
+
+    [Fact]
     public async Task Authorized_financial_manager_can_create_supplier_invoice()
     {
         var coordinator = new FakeSupplierFinancialCoordinator();
@@ -38,10 +51,10 @@ public sealed class Es7OperationalApiAuthorizationTests
     }
 
     [Fact]
-    public async Task Ordinary_authenticated_role_can_reverse_without_test_grant()
+    public async Task Authorized_financial_manager_can_reverse_without_test_grant()
     {
         var coordinator = new FakeSupplierFinancialCoordinator();
-        var controller = new SupplierFinancialOperationsController(coordinator, new FakeUserContext(User("Purchasing Manager")));
+        var controller = new SupplierFinancialOperationsController(coordinator, new FakeUserContext(User("Authorized Financial Manager")));
 
         var result = await controller.Reverse(new ReverseSupplierFinancialRequestDto("Invoice", 10, Guid.NewGuid(), "Correction"), CancellationToken.None);
 
@@ -72,10 +85,10 @@ public sealed class Es7OperationalApiAuthorizationTests
     }
 
     [Fact]
-    public async Task Ordinary_authenticated_role_can_create_invoice_without_test_grant()
+    public async Task Authorized_financial_manager_can_create_invoice_without_test_grant()
     {
         var coordinator = new FakeSupplierFinancialCoordinator();
-        var controller = new SupplierFinancialOperationsController(coordinator, new FakeUserContext(User("Purchasing Manager")));
+        var controller = new SupplierFinancialOperationsController(coordinator, new FakeUserContext(User("Authorized Financial Manager")));
 
         var result = await controller.CreateInvoice(InvoiceRequest(), CancellationToken.None);
 
@@ -84,10 +97,10 @@ public sealed class Es7OperationalApiAuthorizationTests
     }
 
     [Fact]
-    public async Task Ordinary_authenticated_role_can_create_payment_without_test_grant()
+    public async Task Authorized_financial_manager_can_create_payment_without_test_grant()
     {
         var coordinator = new FakeSupplierFinancialCoordinator();
-        var controller = new SupplierFinancialOperationsController(coordinator, new FakeUserContext(User("Purchasing Manager")));
+        var controller = new SupplierFinancialOperationsController(coordinator, new FakeUserContext(User("Authorized Financial Manager")));
 
         var request = new CreateSupplierPaymentRequestDto(7, null, 100m, new DateOnly(2026, 9, 29), 1, SupplierPaymentKind.Immediate, "Cash", "REF-1", null, Guid.NewGuid());
         var result = await controller.CreatePayment(request, CancellationToken.None);
@@ -97,10 +110,10 @@ public sealed class Es7OperationalApiAuthorizationTests
     }
 
     [Fact]
-    public async Task Ordinary_authenticated_role_can_create_allocation_without_test_grant()
+    public async Task Authorized_financial_manager_can_create_allocation_without_test_grant()
     {
         var coordinator = new FakeSupplierFinancialCoordinator();
-        var controller = new SupplierFinancialOperationsController(coordinator, new FakeUserContext(User("Purchasing Manager")));
+        var controller = new SupplierFinancialOperationsController(coordinator, new FakeUserContext(User("Authorized Financial Manager")));
 
         var request = new AllocateSupplierPaymentRequestDto(11, 10, 100m, new DateOnly(2026, 9, 29), Guid.NewGuid(), "ALLOC-1");
         var result = await controller.CreateAllocation(request, CancellationToken.None);

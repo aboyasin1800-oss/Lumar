@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../core/app_navigation.dart';
+import '../core/customer_phone_privacy.dart';
 import '../models/order_models.dart';
 import '../repositories/order_repository.dart';
 import 'customer_details_screen.dart';
@@ -499,7 +500,7 @@ class _SummaryCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '${effectiveCustomer.name} • ${_text(effectiveCustomer.phoneNumber)}',
+                        '${effectiveCustomer.name} • ${CustomerPhonePrivacy.maskForDisplay(effectiveCustomer.phoneNumber)}',
                         style: Theme.of(context).textTheme.bodyMedium,
                       ),
                     ],

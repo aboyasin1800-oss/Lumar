@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
@@ -9,6 +8,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 import '../../core/app_navigation.dart';
+import '../../core/document_printing.dart';
 
 class WorkCardScreen extends StatefulWidget {
 	const WorkCardScreen({super.key});
@@ -43,7 +43,7 @@ class _WorkCardScreenState extends State<WorkCardScreen> {
 							title: Text('${piece.pieceType} - ${piece.trackingCode}'),
 							subtitle: Text('الحالة: ${piece.status}'),
 							trailing: IconButton(tooltip: 'معاينة البطاقة', icon: const Icon(Icons.visibility_outlined), onPressed: () => AppNavigation.push(context, (_) => WorkCardPreviewScreen(pieceId: piece.id, readyMade: piece.readyMade))),
-						));
+					));
 					},
 				);
 			},
@@ -61,7 +61,7 @@ class _WorkCardPreviewScreenState extends State<WorkCardPreviewScreen> {
 	@override void initState() { super.initState(); future = api.getWorkCard(widget.pieceId, readyMade: widget.readyMade); }
 	void reload() { setState(() { future = api.getWorkCard(widget.pieceId, readyMade: widget.readyMade); }); }
 	Future<void> printCard(WorkCard card) async {
-		final font = pw.Font.ttf(await rootBundle.load('assets/fonts/Tahoma.ttf'));
+		final font = await DocumentPrintSupport.loadArabicFont();
 		final pdf = pw.Document();
 		pdf.addPage(pw.MultiPage(
 			pageFormat: PdfPageFormat.a5,
@@ -81,8 +81,16 @@ class _WorkCardPreviewScreenState extends State<WorkCardPreviewScreen> {
 			],
 		));
 		final bytes = await pdf.save();
-		await Printing.layoutPdf(onLayout: (_) async => bytes);
+		final suggestedName = DocumentPrintSupport.buildPrintPdfFileName(
+			[card.customerName, card.pieceType, card.orderNumber, card.trackingCode],
+			fallbackTitle: 'بطاقة تشغيل',
+		);
+		await Printing.layoutPdf(
+			name: suggestedName,
+			onLayout: (_) async => bytes,
+		);
 	}
+
 	@override Widget build(BuildContext context) => Scaffold(
 		appBar: AppBar(title: const Text('معاينة بطاقة التشغيل'), actions: [IconButton(tooltip: 'تحديث', onPressed: reload, icon: const Icon(Icons.refresh)), FutureBuilder<WorkCard>(future: future, builder: (context, snapshot) => IconButton(tooltip: 'طباعة', onPressed: snapshot.hasData ? () => printCard(snapshot.data!) : null, icon: const Icon(Icons.print_outlined))) ]),
 		body: FutureBuilder<WorkCard>(future: future, builder: (context, snapshot) {
@@ -101,7 +109,7 @@ class _WorkCardPreviewScreenState extends State<WorkCardPreviewScreen> {
 							child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
 								Row(children: [const Icon(Icons.content_cut, size: 34), const SizedBox(width: 12), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('بطاقة تشغيل', style: Theme.of(context).textTheme.headlineSmall), Text(card.trackingCode, style: Theme.of(context).textTheme.titleMedium)])), Chip(label: Text(card.status))]),
 								const Divider(height: 30),
-								Wrap(spacing: 12, runSpacing: 12, children: [_CardField('رقم الطلب', card.orderNumber), _CardField('رقم القطعة', '${card.pieceNumber}'), _CardField('كود العميل', card.customerCode), _CardField('اسم العميل', card.customerName), _CardField('الهاتف', card.phoneNumber), _CardField('نوع القطعة', card.pieceType), _CardField('الكمية', '${card.quantity}'), _CardField('نوع القماش', card.fabricType), _CardField('لون القماش', card.fabricColor), _CardField('تاريخ التسليم', card.deliveryDate == null ? '-' : DateFormat('yyyy/MM/dd').format(card.deliveryDate!)), _CardField('الحالة الحالية', card.status)]),
+								Wrap(spacing: 12, runSpacing: 12, children: [_CardField('رقم الطلب', card.orderNumber), _CardField('رقم القطعة', '${card.pieceNumber}'), _CardField('كود العميل', card.customerCode), _CardField('اسم العميل', card.customerName), _CardField('نوع القطعة', card.pieceType), _CardField('الكمية', '${card.quantity}'), _CardField('نوع القماش', card.fabricType), _CardField('لون القماش', card.fabricColor), _CardField('تاريخ التسليم', card.deliveryDate == null ? '-' : DateFormat('yyyy/MM/dd').format(card.deliveryDate!)), _CardField('الحالة الحالية', card.status)]),
 								const SizedBox(height: 18), Text('الملاحظات', style: Theme.of(context).textTheme.titleMedium), const SizedBox(height: 6), Text(notes.isEmpty ? '-' : notes),
 								const SizedBox(height: 18), Text('القياسات', style: Theme.of(context).textTheme.titleMedium), const SizedBox(height: 8), _Measurements(values: card.measurements),
 								const SizedBox(height: 18), Text('تاريخ التتبع', style: Theme.of(context).textTheme.titleMedium), const SizedBox(height: 8),

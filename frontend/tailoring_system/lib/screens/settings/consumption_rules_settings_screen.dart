@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
+import '../../core/environment_config.dart';
 import '../../core/ui_palette.dart';
 
 String _friendlyApiMessage(String raw, String fallback) {
@@ -42,7 +43,7 @@ class ConsumptionRulesSettingsScreen extends StatefulWidget {
 
 class _ConsumptionRulesSettingsScreenState
     extends State<ConsumptionRulesSettingsScreen> {
-  static const String _baseUrl = 'http://127.0.0.1:5093';
+  static final String _baseUrl = EnvironmentConfig.apiBaseUrl;
 
   late Future<ConsumptionRulesDashboard> _dashboardFuture;
   int? _expandedProductTypeId;
@@ -434,7 +435,7 @@ class _ProductDesigner extends StatefulWidget {
 }
 
 class _ProductDesignerState extends State<_ProductDesigner> {
-  static const String _baseUrl = 'http://127.0.0.1:5093';
+  static final String _baseUrl = EnvironmentConfig.apiBaseUrl;
 
   final TextEditingController _rowCountController = TextEditingController();
   final FocusNode _rowCountFocusNode = FocusNode();

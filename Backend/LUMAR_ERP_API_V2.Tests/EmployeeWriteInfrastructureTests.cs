@@ -217,6 +217,7 @@ public sealed class EmployeeWriteInfrastructureTests
     {
         var connectionString = GetConnectionString();
         var code = CreateUniqueEmployeeCode("ES7-EMP");
+        var departmentId = await EnsureActiveDepartmentAsync(connectionString, "ES7-BasicSalary");
 
         try
         {
@@ -225,7 +226,7 @@ public sealed class EmployeeWriteInfrastructureTests
             {
                 EmployeeCode = code,
                 FullName = "موظف راتب أساسي اختبار",
-                DepartmentId = 17,
+                DepartmentId = departmentId,
                 BasicSalary = 60000m,
                 HireDate = new DateTime(2025, 1, 15),
                 Status = "Active",
@@ -241,6 +242,7 @@ public sealed class EmployeeWriteInfrastructureTests
         finally
         {
             await DeleteEmployeeByCodeAsync(connectionString, code);
+            await DeleteDepartmentByCodeAsync(connectionString, "ES7-BasicSalary");
         }
     }
 
@@ -249,6 +251,7 @@ public sealed class EmployeeWriteInfrastructureTests
     {
         var connectionString = GetConnectionString();
         var code = CreateUniqueEmployeeCode("ES7-PIECE");
+        var departmentId = await EnsureActiveDepartmentAsync(connectionString, "ES7-PieceWage");
 
         try
         {
@@ -257,7 +260,7 @@ public sealed class EmployeeWriteInfrastructureTests
             {
                 EmployeeCode = code,
                 FullName = "موظف قطعة اختبار",
-                DepartmentId = 17,
+                DepartmentId = departmentId,
                 BasicSalary = 0m,
                 HireDate = new DateTime(2025, 2, 10),
                 Status = "Active",
@@ -277,6 +280,7 @@ public sealed class EmployeeWriteInfrastructureTests
         finally
         {
             await DeleteEmployeeByCodeAsync(connectionString, code);
+            await DeleteDepartmentByCodeAsync(connectionString, "ES7-PieceWage");
         }
     }
 
@@ -285,6 +289,7 @@ public sealed class EmployeeWriteInfrastructureTests
     {
         var connectionString = GetConnectionString();
         var code = CreateUniqueEmployeeCode("ES7-ROLL");
+        var departmentId = await EnsureActiveDepartmentAsync(connectionString, "ES7-Rollback");
 
         try
         {
@@ -293,7 +298,7 @@ public sealed class EmployeeWriteInfrastructureTests
             {
                 EmployeeCode = code,
                 FullName = "موظف قطعة فاشل",
-                DepartmentId = 17,
+                DepartmentId = departmentId,
                 BasicSalary = 0m,
                 HireDate = new DateTime(2025, 3, 14),
                 Status = "Active",
@@ -373,13 +378,14 @@ public sealed class EmployeeWriteInfrastructureTests
     {
         var connectionString = GetConnectionString();
         var code = CreateUniqueEmployeeCode("ES7-WORK");
+        var departmentId = await EnsureActiveDepartmentAsync(connectionString, "ES7-WORK");
 
         var repository = CreateRepository(connectionString);
         var created = await repository.CreateAsync(new CreateEmployeeDto
         {
             EmployeeCode = code,
             FullName = "موظف سير عمل اختبار",
-            DepartmentId = 17,
+            DepartmentId = departmentId,
             BasicSalary = 0m,
             HireDate = new DateTime(2025, 6, 1),
             Status = "Active",
@@ -402,6 +408,7 @@ public sealed class EmployeeWriteInfrastructureTests
         finally
         {
             await DeleteEmployeeByCodeAsync(connectionString, code);
+            await DeleteDepartmentByCodeAsync(connectionString, "ES7-WORK");
         }
     }
 
@@ -411,13 +418,14 @@ public sealed class EmployeeWriteInfrastructureTests
         var connectionString = GetConnectionString();
         var code = CreateUniqueEmployeeCode("ES7-GEN");
         var scannerCode = $"SCN-{Guid.NewGuid():N}"[..20];
+        var departmentId = await EnsureActiveDepartmentAsync(connectionString, "ES7-GEN");
 
         var repository = CreateRepository(connectionString);
         var created = await repository.CreateAsync(new CreateEmployeeDto
         {
             EmployeeCode = code,
             FullName = "موظف تجهيز عام اختبار",
-            DepartmentId = 17,
+            DepartmentId = departmentId,
             BasicSalary = 0m,
             HireDate = new DateTime(2025, 6, 1),
             Status = "Active",
@@ -484,6 +492,7 @@ UPDATE dbo.Employees SET ScannerCode = NULL, UpdatedAt = SYSDATETIME() WHERE Emp
             }
 
             await DeleteEmployeeByCodeAsync(connectionString, code);
+            await DeleteDepartmentByCodeAsync(connectionString, "ES7-GEN");
         }
     }
 
@@ -492,6 +501,7 @@ UPDATE dbo.Employees SET ScannerCode = NULL, UpdatedAt = SYSDATETIME() WHERE Emp
     {
         var connectionString = GetConnectionString();
         var code = CreateUniqueEmployeeCode("ES7-STALE");
+        var departmentId = await EnsureActiveDepartmentAsync(connectionString, "ES7-STALE");
 
         await using (var connection = new SqlConnection(connectionString))
         {
@@ -507,7 +517,7 @@ VALUES (N'كوت', N'Cutting', 120.00, 1, N'Test rate', SYSDATETIME(), SYSDATETI
         {
             EmployeeCode = code,
             FullName = "موظف تحديث مرتبطة بالقطعة",
-            DepartmentId = 17,
+            DepartmentId = departmentId,
             BasicSalary = 0m,
             HireDate = new DateTime(2025, 7, 1),
             Status = "Active",
@@ -527,7 +537,7 @@ VALUES (N'كوت', N'Cutting', 120.00, 1, N'Test rate', SYSDATETIME(), SYSDATETI
             {
                 EmployeeCode = code,
                 FullName = "موظف تحديث راتب أساسي",
-                DepartmentId = 17,
+                DepartmentId = departmentId,
                 BasicSalary = 4200m,
                 HireDate = new DateTime(2025, 7, 1),
                 Status = "Active",
@@ -545,11 +555,12 @@ VALUES (N'كوت', N'Cutting', 120.00, 1, N'Test rate', SYSDATETIME(), SYSDATETI
         finally
         {
             await DeleteEmployeeByCodeAsync(connectionString, code);
+            await DeleteDepartmentByCodeAsync(connectionString, "ES7-STALE");
         }
     }
 
     [Fact]
-    public async Task SafeRequestCaptureMiddleware_WhenLogFileIsLocked_DoesNotThrow() 
+    public async Task SafeRequestCaptureMiddleware_WhenLogFileIsLocked_DoesNotThrow()
     {
         var logPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -689,12 +700,13 @@ VALUES (N'كوت', N'Cutting', 120.00, 1, N'Test rate', SYSDATETIME(), SYSDATETI
         var connectionString = GetConnectionString();
         var repository = CreateRepository(connectionString);
         var employeeCode = CreateUniqueEmployeeCode("ES7-FIN");
+        var departmentId = await EnsureActiveDepartmentAsync(connectionString, "ES7-FIN");
 
         var created = await repository.CreateAsync(new CreateEmployeeDto
         {
             EmployeeCode = employeeCode,
             FullName = "موظف مالي اختبار",
-            DepartmentId = 17,
+            DepartmentId = departmentId,
             BasicSalary = 4200m,
             HireDate = new DateTime(2025, 4, 1),
             Status = "Active",
@@ -719,6 +731,7 @@ VALUES (N'كوت', N'Cutting', 120.00, 1, N'Test rate', SYSDATETIME(), SYSDATETI
         {
             await DeletePayrollRecordAsync(connectionString, created!.EmployeeId);
             await DeleteEmployeeByCodeAsync(connectionString, employeeCode);
+            await DeleteDepartmentByCodeAsync(connectionString, "ES7-FIN");
         }
     }
 
@@ -728,12 +741,13 @@ VALUES (N'كوت', N'Cutting', 120.00, 1, N'Test rate', SYSDATETIME(), SYSDATETI
         var connectionString = GetConnectionString();
         var repository = CreateRepository(connectionString);
         var employeeCode = CreateUniqueEmployeeCode("ES7-FIN");
+        var departmentId = await EnsureActiveDepartmentAsync(connectionString, "ES7-FIN");
 
         var created = await repository.CreateAsync(new CreateEmployeeDto
         {
             EmployeeCode = employeeCode,
             FullName = "موظف مالي اختبار بدون فترة",
-            DepartmentId = 17,
+            DepartmentId = departmentId,
             BasicSalary = 5000m,
             HireDate = new DateTime(2025, 4, 2),
             Status = "Active",
@@ -757,6 +771,7 @@ VALUES (N'كوت', N'Cutting', 120.00, 1, N'Test rate', SYSDATETIME(), SYSDATETI
         {
             await DeletePayrollRecordAsync(connectionString, created!.EmployeeId);
             await DeleteEmployeeByCodeAsync(connectionString, employeeCode);
+            await DeleteDepartmentByCodeAsync(connectionString, "ES7-FIN");
         }
     }
 

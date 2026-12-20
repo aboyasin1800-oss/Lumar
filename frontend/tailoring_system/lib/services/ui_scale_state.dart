@@ -1,8 +1,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../core/environment_config.dart';
+
 class UiScaleState extends ChangeNotifier {
-  static const _storageKey = 'lumar_ui_scale';
+  static final _storageKey = EnvironmentConfig.storageKey('ui_scale');
   static const levels = <double>[
     0.2,
     0.3,

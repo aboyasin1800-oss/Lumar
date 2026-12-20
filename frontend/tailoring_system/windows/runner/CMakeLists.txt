@@ -20,6 +20,11 @@ add_executable(${BINARY_NAME} WIN32
 # that need different build settings.
 apply_standard_settings(${BINARY_NAME})
 
+if("$ENV{LUMAR_WINDOWS_PRODUCTION}" STREQUAL "1")
+  target_compile_definitions(${BINARY_NAME} PRIVATE LUMAR_PRODUCTION_BUILD=1)
+  set_target_properties(${BINARY_NAME} PROPERTIES OUTPUT_NAME "LUMAR_Production")
+endif()
+
 # Add preprocessor definitions for the build version.
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION=\"${FLUTTER_VERSION}\"")
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_MAJOR=${FLUTTER_VERSION_MAJOR}")

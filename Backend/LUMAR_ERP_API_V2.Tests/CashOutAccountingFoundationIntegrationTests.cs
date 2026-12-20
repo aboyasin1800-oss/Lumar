@@ -54,7 +54,13 @@ public sealed class CashOutAccountingFoundationIntegrationTests
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync();
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable);
-        try { await Assert.ThrowsAsync<SqlException>(() => FoundationPostingGateway.PostAsync(connection, transaction, request, CancellationToken.None)); }
+        try
+        {
+            await using var disableDefinition = new SqlCommand("UPDATE dbo.AccountingEventDefinitions SET IsEnabled=0 WHERE AccountingEventType=@eventType", connection, transaction);
+            disableDefinition.Parameters.AddWithValue("@eventType", request.AccountingEventType);
+            await disableDefinition.ExecuteNonQueryAsync();
+            await Assert.ThrowsAsync<SqlException>(() => FoundationPostingGateway.PostAsync(connection, transaction, request, CancellationToken.None));
+        }
         finally { if (transaction.Connection is not null) await transaction.RollbackAsync(); }
     }
 

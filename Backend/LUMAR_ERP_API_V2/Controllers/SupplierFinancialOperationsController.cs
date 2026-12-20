@@ -79,6 +79,8 @@ public sealed class SupplierFinancialOperationsController(
     {
         var user = await userContext.GetCurrentUserAsync(cancellationToken);
         if (user is null) return (null, Unauthorized());
+        if (!Es7PermissionPolicy.HasPermission(user, permission))
+            return (null, StatusCode(StatusCodes.Status403Forbidden, "ليست لديك صلاحية تنفيذ عملية مورد أو شراء هذه."));
         return (user, null);
     }
 

@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import '../../core/app_navigation.dart';
 import '../../core/app_routes.dart';
+import '../../core/customer_phone_privacy.dart';
 import '../../core/rl_ui_text.dart';
 import '../../core/ui_palette.dart';
 import '../../models/loyalty_models.dart';
@@ -363,7 +364,7 @@ class _CustomerSuggestions extends StatelessWidget {
                             if (customer.customerCode?.isNotEmpty == true)
                               customer.customerCode!,
                             if (customer.phoneNumber?.isNotEmpty == true)
-                              customer.phoneNumber!,
+                              CustomerPhonePrivacy.maskForDisplay(customer.phoneNumber),
                           ].join(' • ')),
                           onTap: () => onSelected(customer),
                         ))

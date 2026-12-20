@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import '../core/app_navigation.dart';
+import '../core/customer_phone_privacy.dart';
+import '../core/environment_config.dart';
 import 'measurement_piece_tables.dart';
 
 class MeasurementEntryScreen extends StatefulWidget {
@@ -301,7 +303,9 @@ class _MeasurementsScreenState extends State<MeasurementsScreen> {
   Future<void> _loadOfficialMeasurementFields() async {
     try {
       final response =
-          await http.get(Uri.parse('http://127.0.0.1:5093/consumption-rules'));
+          await http.get(
+        Uri.parse('${EnvironmentConfig.apiBaseUrl}/consumption-rules'),
+      );
       if (response.statusCode < 200 || response.statusCode >= 300) return;
       final decoded = jsonDecode(response.body);
       if (decoded is! Map<String, dynamic>) return;
@@ -609,7 +613,7 @@ class _MeasurementsScreenState extends State<MeasurementsScreen> {
                           leading: const Icon(Icons.person_outline),
                           title: Text(customer.customerName),
                           subtitle: Text(
-                              'الكود: ${customer.customerCode.isEmpty ? '-' : customer.customerCode}   الهاتف: ${customer.phoneNumber.isEmpty ? '-' : customer.phoneNumber}'),
+                              'الكود: ${customer.customerCode.isEmpty ? '-' : customer.customerCode}   الهاتف: ${CustomerPhonePrivacy.maskForDisplay(customer.phoneNumber)}'),
                           onTap: () => onSelected(customer),
                         );
                       },
@@ -704,7 +708,7 @@ class CustomerSearchResult {
   final String customerCode;
   final String phoneNumber;
   String get label =>
-      '$customerName | ${customerCode.isEmpty ? '-' : customerCode} | ${phoneNumber.isEmpty ? '-' : phoneNumber}';
+      '$customerName | ${customerCode.isEmpty ? '-' : customerCode} | ${CustomerPhonePrivacy.maskForDisplay(phoneNumber)}';
 }
 
 class MeasurementsApi {

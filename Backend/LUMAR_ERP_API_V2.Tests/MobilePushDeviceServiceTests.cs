@@ -22,9 +22,12 @@ public sealed class MobilePushDeviceServiceTests
     public async Task RegisterAndRefreshPushDevice_StoresEncryptedTokenAndHash()
     {
         var connectionString = GetValidationConnectionString();
-        var mobileAccountId = await ResolveTestMobileAccountIdAsync(connectionString, "Customer");
+        var fixture = await EnsureTestMobileAccountsAsync(connectionString, "Customer", 1);
+        var mobileAccountId = fixture.MobileAccountIds[0];
         var token = "fcmtoken-" + Guid.NewGuid().ToString("N");
 
+        try
+        {
         var repository = CreateRepository(connectionString);
 
         var result = await repository.RegisterAsync(new RegisterPushDeviceRequest
@@ -58,6 +61,11 @@ public sealed class MobilePushDeviceServiceTests
 
         await repository.DisableAsync(result.DeviceId, "validation-test", CancellationToken.None);
         await CleanupDeviceAsync(connectionString, mobileAccountId, result.DeviceKey);
+        }
+        finally
+        {
+            await CleanupSeededMobileAccountsAsync(connectionString, fixture);
+        }
     }
 
     [Fact]
@@ -82,7 +90,11 @@ public sealed class MobilePushDeviceServiceTests
     public async Task RegisterMultipleDevicesForSameAccount_AllowsDistinctDeviceRoutes()
     {
         var connectionString = GetValidationConnectionString();
-        var mobileAccountId = await ResolveTestMobileAccountIdAsync(connectionString, "Customer");
+        var fixture = await EnsureTestMobileAccountsAsync(connectionString, "Customer", 1);
+        var mobileAccountId = fixture.MobileAccountIds[0];
+
+        try
+        {
         var repository = CreateRepository(connectionString);
 
         var first = await repository.RegisterAsync(new RegisterPushDeviceRequest
@@ -111,15 +123,22 @@ public sealed class MobilePushDeviceServiceTests
 
         await CleanupDeviceAsync(connectionString, mobileAccountId, first.DeviceKey);
         await CleanupDeviceAsync(connectionString, mobileAccountId, second.DeviceKey);
+        }
+        finally
+        {
+            await CleanupSeededMobileAccountsAsync(connectionString, fixture);
+        }
     }
 
     [Fact]
     public async Task RegisterSameTokenForDifferentAccount_RejectsDuplicateOwnership()
     {
         var connectionString = GetValidationConnectionString();
-        var customerAccounts = await ResolveTestMobileAccountIdsAsync(connectionString, "Customer", 2);
-        Assert.True(customerAccounts.Count >= 2, "A duplicate-token rejection test requires at least two active customer accounts.");
+        var fixture = await EnsureTestMobileAccountsAsync(connectionString, "Customer", 2);
+        var customerAccounts = fixture.MobileAccountIds;
 
+        try
+        {
         var repository = CreateRepository(connectionString);
         var token = "duplicate-token-" + Guid.NewGuid().ToString("N");
 
@@ -143,6 +162,11 @@ public sealed class MobilePushDeviceServiceTests
 
         Assert.Contains("different MobileAccount", ex.Message, StringComparison.OrdinalIgnoreCase);
         await CleanupDeviceAsync(connectionString, customerAccounts[0], first!.DeviceKey);
+        }
+        finally
+        {
+            await CleanupSeededMobileAccountsAsync(connectionString, fixture);
+        }
     }
 
     [Fact]
@@ -507,13 +531,9 @@ public sealed class MobilePushDeviceServiceTests
         await command.ExecuteNonQueryAsync();
     }
 
-    private static async Task<int> ResolveTestMobileAccountIdAsync(string connectionString, string accountType)
-    {
-        var match = await ResolveTestMobileAccountIdsAsync(connectionString, accountType, 1);
-        return match[0];
-    }
+    private sealed record TestMobileAccountFixture(IReadOnlyList<int> MobileAccountIds, IReadOnlyList<int> SeededCustomerIds, IReadOnlyList<int> SeededMobileAccountIds);
 
-    private static async Task<List<int>> ResolveTestMobileAccountIdsAsync(string connectionString, string accountType, int count)
+    private static async Task<TestMobileAccountFixture> EnsureTestMobileAccountsAsync(string connectionString, string accountType, int count)
     {
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync();
@@ -521,15 +541,90 @@ public sealed class MobilePushDeviceServiceTests
         command.Parameters.AddWithValue("@accountType", accountType);
         await using var reader = await command.ExecuteReaderAsync();
 
-        var result = new List<int>();
-        while (await reader.ReadAsync() && result.Count < count)
+        var ids = new List<int>();
+        while (await reader.ReadAsync() && ids.Count < count)
         {
-            result.Add(reader.GetInt32(0));
+            ids.Add(reader.GetInt32(0));
         }
+        await reader.DisposeAsync();
+        await command.DisposeAsync();
 
-        if (result.Count < count)
+        if (ids.Count >= count)
+            return new TestMobileAccountFixture(ids, [], []);
+        if (!string.Equals(accountType, "Customer", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException($"Not enough active {accountType} MobileAccount rows found for validation.");
 
-        return result;
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        var seededCustomers = new List<int>();
+        var seededAccounts = new List<int>();
+        try
+        {
+            for (var i = ids.Count; i < count; i++)
+            {
+                var suffix = Guid.NewGuid().ToString("N")[..12];
+                await using var customer = new SqlCommand(@"INSERT INTO dbo.Customers (CustomerCode, CustomerName, PhoneNumber, TotalPoints, TotalPieces, TotalDebts, IsActive)
+OUTPUT INSERTED.CustomerID
+VALUES (@code, @name, @phone, 0, 0, 0, 1);", connection, transaction);
+                customer.Parameters.AddWithValue("@code", $"PUSH-{suffix}");
+                customer.Parameters.AddWithValue("@name", $"Push Test Customer {suffix}");
+                customer.Parameters.AddWithValue("@phone", $"966{i + 1}{suffix[..8]}");
+                var customerId = Convert.ToInt32(await customer.ExecuteScalarAsync());
+                seededCustomers.Add(customerId);
+
+                await using var account = new SqlCommand(@"INSERT INTO dbo.MobileAccounts (AccountType,CustomerId,Username,NormalizedUsername,PasswordHash,IsActive,FailedLoginAttempts,SecurityStamp,TokenVersion,CreatedAtUtc,UpdatedAtUtc)
+OUTPUT INSERTED.MobileAccountId
+VALUES (N'Customer',@customerId,@username,@normalizedUsername,N'',1,0,NEWID(),0,SYSUTCDATETIME(),SYSUTCDATETIME());", connection, transaction);
+                var username = $"push-{suffix}";
+                account.Parameters.AddWithValue("@customerId", customerId);
+                account.Parameters.AddWithValue("@username", username);
+                account.Parameters.AddWithValue("@normalizedUsername", username.ToUpperInvariant());
+                var mobileAccountId = Convert.ToInt32(await account.ExecuteScalarAsync());
+                seededAccounts.Add(mobileAccountId);
+                ids.Add(mobileAccountId);
+            }
+            await transaction.CommitAsync();
+        }
+        catch
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+
+        return new TestMobileAccountFixture(ids, seededCustomers, seededAccounts);
+    }
+
+    private static async Task CleanupSeededMobileAccountsAsync(string connectionString, TestMobileAccountFixture fixture)
+    {
+        if (fixture.SeededMobileAccountIds.Count == 0)
+            return;
+
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        try
+        {
+            foreach (var mobileAccountId in fixture.SeededMobileAccountIds)
+            {
+                await using var devices = new SqlCommand("DELETE FROM dbo.MobilePushDevices WHERE MobileAccountId=@mobileAccountId;", connection, transaction);
+                devices.Parameters.AddWithValue("@mobileAccountId", mobileAccountId);
+                await devices.ExecuteNonQueryAsync();
+
+                await using var account = new SqlCommand("DELETE FROM dbo.MobileAccounts WHERE MobileAccountId=@mobileAccountId;", connection, transaction);
+                account.Parameters.AddWithValue("@mobileAccountId", mobileAccountId);
+                await account.ExecuteNonQueryAsync();
+            }
+            foreach (var customerId in fixture.SeededCustomerIds)
+            {
+                await using var customer = new SqlCommand("DELETE FROM dbo.Customers WHERE CustomerID=@customerId;", connection, transaction);
+                customer.Parameters.AddWithValue("@customerId", customerId);
+                await customer.ExecuteNonQueryAsync();
+            }
+            await transaction.CommitAsync();
+        }
+        catch
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            throw;
+        }
     }
 }

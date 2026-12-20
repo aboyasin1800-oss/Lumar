@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../core/environment_config.dart';
 import '../models/sales_reference_models.dart';
 import '../repositories/sales_reference_repository.dart';
 
@@ -14,7 +15,8 @@ class SecureSalesReferenceStorage implements SalesReferenceStorage {
   const SecureSalesReferenceStorage({FlutterSecureStorage storage = const FlutterSecureStorage()})
       : _storage = storage;
 
-  static const _snapshotKey = 'lumar_sales_reference_snapshot_v1';
+  static final _snapshotKey =
+      EnvironmentConfig.storageKey('sales_reference_snapshot_v1');
   final FlutterSecureStorage _storage;
 
   @override

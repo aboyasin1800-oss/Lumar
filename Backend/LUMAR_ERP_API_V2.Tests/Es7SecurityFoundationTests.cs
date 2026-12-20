@@ -22,6 +22,9 @@ public sealed class Es7SecurityFoundationTests
     public void Administrator_has_all_es7_permissions_and_manager_has_reversal_permissions()
     {
         Assert.True(Es7PermissionPolicy.HasPermission(User("System Administrator"), Es7Permission.FinanceAdmin));
+        Assert.True(Es7PermissionPolicy.HasPermission(User("Admin"), Es7Permission.PurchasingManage));
+        Assert.True(Es7PermissionPolicy.HasPermission(User("Authorized Financial Manager"), Es7Permission.PurchasingManage));
+        Assert.True(Es7PermissionPolicy.HasPermission(User("Authorized Financial Manager"), Es7Permission.InventoryReceive));
         Assert.True(Es7PermissionPolicy.HasPermission(User("Authorized Financial Manager"), Es7Permission.PurchasingReverse));
         Assert.True(Es7PermissionPolicy.HasPermission(User("Authorized Financial Manager"), Es7Permission.FinanceSupplierReverse));
         Assert.False(Es7PermissionPolicy.HasPermission(User("Purchasing Manager"), Es7Permission.PurchasingReverse));

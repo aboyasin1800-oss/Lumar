@@ -3,6 +3,7 @@ using LUMAR_ERP_API_V2.Controllers;
 using LUMAR_ERP_API_V2.DTOs.Auth;
 using LUMAR_ERP_API_V2.DTOs.Inventory;
 using LUMAR_ERP_API_V2.Services;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Xunit;
 
@@ -11,12 +12,12 @@ namespace LUMAR_ERP_API_V2.Tests;
 public sealed class GoodsReceiptAuthorizationTests
 {
     [Fact]
-    public async Task Ordinary_authenticated_role_can_create_receipt_without_test_grant()
+    public async Task Authorized_financial_manager_can_create_receipt_without_test_grant()
     {
         var coordinator = new FakeGoodsReceiptCoordinator();
         var controller = new GoodsReceiptOperationsController(
             coordinator,
-            new FakeUserContext(User("Purchasing Manager")),
+            new FakeUserContext(User("Authorized Financial Manager")),
             null!,
             null!);
 
@@ -43,12 +44,12 @@ public sealed class GoodsReceiptAuthorizationTests
     }
 
     [Fact]
-    public async Task Ordinary_authenticated_role_can_reverse_receipt_without_test_grant()
+    public async Task Authorized_financial_manager_can_reverse_receipt_without_test_grant()
     {
         var coordinator = new FakeGoodsReceiptCoordinator();
         var controller = new GoodsReceiptOperationsController(
             coordinator,
-            new FakeUserContext(User("Purchasing Manager")),
+            new FakeUserContext(User("Authorized Financial Manager")),
             null!,
             null!);
 
@@ -58,6 +59,39 @@ public sealed class GoodsReceiptAuthorizationTests
 
         Assert.IsType<OkObjectResult>(result.Result);
         Assert.True(coordinator.ReverseCalled);
+    }
+
+    [Fact]
+    public async Task Purchasing_manager_is_forbidden_from_goods_receipt()
+    {
+        var coordinator = new FakeGoodsReceiptCoordinator();
+        var controller = new GoodsReceiptOperationsController(
+            coordinator,
+            new FakeUserContext(User("Purchasing Manager")),
+            null!,
+            null!);
+
+        var result = await controller.CreateReceipt(
+            new CreateGoodsReceiptRequestDto(
+                7,
+                null,
+                1,
+                "RCPT-FORBIDDEN",
+                DateTime.Today,
+                null,
+                Guid.NewGuid(),
+                [new CreateGoodsReceiptItemDto
+                {
+                    InventoryItemId = 11,
+                    ItemDescription = "Material",
+                    Quantity = 1m,
+                    UnitCost = 10m
+                }]),
+            CancellationToken.None);
+
+        var forbidden = Assert.IsType<ObjectResult>(result.Result);
+        Assert.Equal(StatusCodes.Status403Forbidden, forbidden.StatusCode);
+        Assert.False(coordinator.CreateCalled);
     }
 
     private static CurrentUserDto User(string role) => new(7, "es7-user", "ES7 User", role, true, null);

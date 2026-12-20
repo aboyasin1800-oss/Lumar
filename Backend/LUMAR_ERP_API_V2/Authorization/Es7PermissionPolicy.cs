@@ -21,16 +21,30 @@ public static class Es7Permission
 public static class Es7PermissionPolicy
 {
     public const string SystemAdministratorRole = "System Administrator";
+    public const string AdministratorRole = "Admin";
     public const string AuthorizedFinancialManagerRole = "Authorized Financial Manager";
 
-    public static bool CanReverse(CurrentUserDto? user) => HasRole(user, SystemAdministratorRole) || HasRole(user, AuthorizedFinancialManagerRole);
+    public static bool CanReverse(CurrentUserDto? user) =>
+        HasRole(user, SystemAdministratorRole)
+        || HasRole(user, AdministratorRole)
+        || HasRole(user, AuthorizedFinancialManagerRole);
 
     public static bool HasPermission(CurrentUserDto? user, string permission)
     {
         if (user is null || string.IsNullOrWhiteSpace(permission)) return false;
-        if (HasRole(user, SystemAdministratorRole)) return true;
+        if (HasRole(user, SystemAdministratorRole) || HasRole(user, AdministratorRole)) return true;
         if (!HasRole(user, AuthorizedFinancialManagerRole)) return false;
-        return permission is Es7Permission.PurchasingView or Es7Permission.PurchasingInvoice or Es7Permission.PurchasingPay or Es7Permission.PurchasingAllocate or Es7Permission.PurchasingReverse or Es7Permission.InventoryReverse or Es7Permission.FinanceSupplierPay or Es7Permission.FinanceSupplierReverse;
+        return permission is Es7Permission.PurchasingView
+            or Es7Permission.PurchasingManage
+            or Es7Permission.PurchasingReceive
+            or Es7Permission.PurchasingInvoice
+            or Es7Permission.PurchasingPay
+            or Es7Permission.PurchasingAllocate
+            or Es7Permission.PurchasingReverse
+            or Es7Permission.InventoryReceive
+            or Es7Permission.InventoryReverse
+            or Es7Permission.FinanceSupplierPay
+            or Es7Permission.FinanceSupplierReverse;
     }
 
     private static bool HasRole(CurrentUserDto? user, string role) => user is not null && string.Equals(Normalize(user.Role), Normalize(role), StringComparison.OrdinalIgnoreCase);

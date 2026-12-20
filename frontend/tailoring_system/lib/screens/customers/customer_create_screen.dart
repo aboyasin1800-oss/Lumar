@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../core/customer_phone_privacy.dart';
 import '../../core/ui_palette.dart';
 import '../../models/customer_creation_models.dart';
 import '../../repositories/customer_creation_repository.dart';
@@ -416,7 +417,7 @@ class _CustomerCreateScreenState extends State<CustomerCreateScreen> {
                   title: Text(candidate.customerName ?? 'عميل بدون اسم'),
                   subtitle: Text([
                     candidate.customerCode,
-                    candidate.phoneNumber,
+                    CustomerPhonePrivacy.maskForDisplay(candidate.phoneNumber),
                     if (candidate.referralCode?.trim().isNotEmpty == true)
                       'كود الإحالة: ${candidate.referralCode}',
                   ].whereType<String>().join(' | ')),
@@ -437,7 +438,7 @@ class _CustomerCreateScreenState extends State<CustomerCreateScreen> {
         subtitle: Text([
           candidate.customerName,
           candidate.customerCode,
-          candidate.phoneNumber,
+          CustomerPhonePrivacy.maskForDisplay(candidate.phoneNumber),
           if (candidate.referralCode?.trim().isNotEmpty == true)
             'كود الإحالة: ${candidate.referralCode}',
         ].whereType<String>().join('\n')),

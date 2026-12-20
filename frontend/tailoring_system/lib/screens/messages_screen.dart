@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 
 import '../core/app_navigation.dart';
+import '../core/customer_phone_privacy.dart';
 import '../core/ui_palette.dart';
 import '../services/auth_state.dart';
 
@@ -932,7 +933,9 @@ class _ManualCampaignSheetState extends State<_ManualCampaignSheet> {
                               style: const TextStyle(fontWeight: FontWeight.w700),
                             ),
                             const SizedBox(height: 4),
-                            Text(_selectedCustomer!.phoneNumber),
+                            Text(CustomerPhonePrivacy.maskForDisplay(
+                              _selectedCustomer!.phoneNumber,
+                            )),
                           ],
                         ),
                       ),
@@ -947,7 +950,8 @@ class _ManualCampaignSheetState extends State<_ManualCampaignSheet> {
                       setState(() {
                         _selectedCustomer = customer;
                         _customerResults = const [];
-                        _customerSearchController.text = '${customer.customerName} • ${customer.phoneNumber}';
+                        _customerSearchController.text =
+                            '${customer.customerName} • ${CustomerPhonePrivacy.maskForDisplay(customer.phoneNumber)}';
                       });
                     },
                     child: Container(
@@ -967,7 +971,9 @@ class _ManualCampaignSheetState extends State<_ManualCampaignSheet> {
                               children: [
                                 Text(customer.customerName, style: const TextStyle(fontWeight: FontWeight.w700)),
                                 const SizedBox(height: 4),
-                                Text(customer.phoneNumber),
+                                Text(CustomerPhonePrivacy.maskForDisplay(
+                                  customer.phoneNumber,
+                                )),
                               ],
                             ),
                           ),
@@ -1551,7 +1557,10 @@ class _MessageDetailScreen extends StatelessWidget {
           const SizedBox(height: 12),
           _DetailSection(title: 'القناة', content: message.channel.isEmpty ? 'غير محدد' : message.channel),
           const SizedBox(height: 12),
-          _DetailSection(title: 'الرقم', content: message.phoneNumber ?? 'غير متوفر'),
+          _DetailSection(
+            title: 'الرقم',
+            content: CustomerPhonePrivacy.maskForDisplay(message.phoneNumber),
+          ),
           const SizedBox(height: 12),
           _DetailSection(title: 'المعرف', content: message.providerMessageId ?? 'غير متوفر'),
           const SizedBox(height: 12),

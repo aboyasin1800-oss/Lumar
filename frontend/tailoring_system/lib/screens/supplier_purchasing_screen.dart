@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:intl/intl.dart';
 
+import '../core/environment_config.dart';
 import '../core/ui_palette.dart';
 import '../repositories/supplier_repository.dart';
 
@@ -16,7 +17,8 @@ class SupplierPurchasingScreen extends StatefulWidget {
 
 class _SupplierPurchasingScreenState extends State<SupplierPurchasingScreen>
     with SingleTickerProviderStateMixin {
-  static const _themeStorageKey = 'supplier_purchasing_screen_dark_mode';
+  static final _themeStorageKey =
+      EnvironmentConfig.storageKey('supplier_purchasing_screen_dark_mode');
   final _storage = const FlutterSecureStorage();
 
   late final TabController _tabController;

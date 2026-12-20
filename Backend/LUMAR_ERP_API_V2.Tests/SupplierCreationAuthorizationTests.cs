@@ -27,6 +27,19 @@ public sealed class SupplierCreationAuthorizationTests
     }
 
     [Fact]
+    public async Task Purchasing_manager_is_forbidden_from_supplier_creation()
+    {
+        var service = new FakeSupplierService();
+        var controller = Controller(service, User("Purchasing Manager"));
+
+        var result = await controller.Create(Request(), CancellationToken.None);
+
+        var forbidden = Assert.IsType<ObjectResult>(result.Result);
+        Assert.Equal(StatusCodes.Status403Forbidden, forbidden.StatusCode);
+        Assert.False(service.CreateCalled);
+    }
+
+    [Fact]
     public async Task Authenticated_financial_manager_can_create_supplier_without_test_grant()
     {
         var service = new FakeSupplierService();

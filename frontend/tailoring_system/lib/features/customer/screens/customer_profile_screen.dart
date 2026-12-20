@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/customer_phone_privacy.dart';
 import '../../../services/auth_state.dart';
 import '../controllers/customer_controller.dart';
 
@@ -22,7 +23,10 @@ class CustomerProfileScreen extends StatelessWidget {
     ];
 
     final contactDetails = <_InfoRow>[
-      _InfoRow(label: 'الجوال', value: profile.mobile),
+      _InfoRow(
+        label: 'الجوال',
+        value: CustomerPhonePrivacy.maskForDisplay(profile.mobile),
+      ),
       _InfoRow(label: 'البريد الإلكتروني', value: profile.email),
       _InfoRow(label: 'المدينة', value: profile.city),
       _InfoRow(label: 'العنوان', value: profile.address),

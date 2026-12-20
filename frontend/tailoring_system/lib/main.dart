@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
@@ -5,6 +6,7 @@ import 'app/navigation/app_router.dart';
 import 'app/navigation/role_gate.dart';
 import 'core/app_navigation.dart';
 import 'core/app_routes.dart';
+import 'core/environment_config.dart';
 import 'core/theme/app_theme.dart';
 import 'screens/login_screen.dart';
 import 'services/auth_state.dart';
@@ -21,7 +23,10 @@ import 'widgets/workspace_task_close_button.dart';
 // The official Windows ERP entrypoint is lib/main_windows.dart.
 const bool kUnifiedPreviewEnabled = false;
 
-void main() => runApp(const LumarApp());
+void main() {
+  EnvironmentConfig.validate();
+  runApp(const LumarApp());
+}
 
 class LumarApp extends StatefulWidget {
   const LumarApp({super.key});
@@ -62,7 +67,7 @@ class _LumarAppState extends State<LumarApp> {
   Widget build(BuildContext context) => ListenableBuilder(
       listenable: Listenable.merge([auth, themeState, uiScale]),
       builder: (context, _) => MaterialApp(
-            title: 'لومار لإدارة الأعمال',
+            title: EnvironmentConfig.displayName,
             navigatorKey: AppNavigation.navigatorKey,
             navigatorObservers: [AppNavigation.observer],
             locale: const Locale('ar'),
@@ -85,10 +90,20 @@ class _LumarAppState extends State<LumarApp> {
                     uiScale: uiScale,
                     child: Directionality(
                         textDirection: TextDirection.rtl,
-                        child: _ScaledAppContent(
-                          scale: uiScale.scale,
-                          child: child!,
-                        )))),
+                        child: defaultTargetPlatform == TargetPlatform.android
+                            ? SafeArea(
+                                top: true,
+                                bottom: true,
+                                maintainBottomViewPadding: true,
+                                child: _ScaledAppContent(
+                                  scale: uiScale.scale,
+                                  child: child!,
+                                ),
+                              )
+                            : _ScaledAppContent(
+                                scale: uiScale.scale,
+                                child: child!,
+                              )))),
             themeMode: themeState.themeMode,
             theme: AppTheme.light(scale: uiScale.scale),
             darkTheme: AppTheme.dark(scale: uiScale.scale),

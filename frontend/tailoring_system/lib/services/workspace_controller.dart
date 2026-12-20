@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../core/app_navigation.dart';
+import '../core/environment_config.dart';
 import 'auth_state.dart';
 import 'sensitive_area_lock.dart';
 import 'protected_areas_key_controller.dart';
@@ -136,8 +137,10 @@ class WorkspaceController extends ChangeNotifier {
     WorkspacePreferences? preferences,
   }) : _preferences = preferences ?? const SecureWorkspacePreferences();
 
-  static const pinnedRouteIdsKey = 'lumar_workspace_pinned_route_ids';
-  static const taskbarSizeKey = 'lumar_workspace_taskbar_size';
+  static final pinnedRouteIdsKey =
+      EnvironmentConfig.storageKey('workspace_pinned_route_ids');
+  static final taskbarSizeKey =
+      EnvironmentConfig.storageKey('workspace_taskbar_size');
 
   final List<WorkspaceRouteDefinition> registry;
   final AuthState auth;

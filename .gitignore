@@ -102,3 +102,12 @@ SQLData/
 SQLLogs/
 **/LUMAR_ERP_ES_VALIDATION_R3_RESET_PROOF.bak
 
+# Task 5 Command 2: explicit local deployment, baseline, SQL test, and document asset protection
+Backend/artifacts/
+PRODUCTION_BASELINE/
+SQLCompare/*.mdf
+SQLCompare/*.ldf
+SQLTest/*.mdf
+SQLTest/*.ldf
+Backend/LUMAR_ERP_API_V2/wwwroot/document-assets/70cde11e684247fbb8714dea6c9dd4ba.jpg
+

@@ -1,6 +1,7 @@
 using LUMAR_ERP_API_V2.Configuration;
 using LUMAR_ERP_API_V2.Data;
 using LUMAR_ERP_API_V2.Repositories;
+using LUMAR_ERP_API_V2.Utilities;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -41,10 +42,11 @@ public sealed class OrderCancellationFinancialMovementIntegrationTests
         var repository = new OrderRepository(new ReadOnlySqlConnectionFactory(options), new OperationalSqlConnectionFactory(options));
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync();
-        var customerId = Convert.ToInt32(await new SqlCommand("SELECT TOP(1) CustomerID FROM dbo.Customers ORDER BY CustomerID", connection).ExecuteScalarAsync());
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        var customerId = Convert.ToInt32(await new SqlCommand("SELECT TOP(1) CustomerID FROM dbo.Customers ORDER BY CustomerID", connection, transaction).ExecuteScalarAsync());
         var orderNumber = $"CXL-{Guid.NewGuid():N}";
         var createdAt = DateTime.UtcNow;
-        await using var order = new SqlCommand("INSERT INTO dbo.Orders (OrderNumber,CustomerID,OrderDate,TotalAmount,DiscountAmount,PaidAmount,RemainingAmount,UrgencyStatus,OrderStatus,CreatedDate,SaleCategory,RevenueRecognized,RevenueRecognizedAt,RevenueReversalCreated) OUTPUT INSERTED.OrderID VALUES (@number,@customerId,@date,150,20,100,30,N'Normal',N'Delivered',@date,N'TailoringOrder',1,@date,0)", connection);
+        await using var order = new SqlCommand("INSERT INTO dbo.Orders (OrderNumber,CustomerID,OrderDate,TotalAmount,DiscountAmount,PaidAmount,RemainingAmount,UrgencyStatus,OrderStatus,CreatedDate,SaleCategory,RevenueRecognized,RevenueRecognizedAt,RevenueReversalCreated) OUTPUT INSERTED.OrderID VALUES (@number,@customerId,@date,150,20,100,30,N'Normal',N'Delivered',@date,N'TailoringOrder',1,@date,0)", connection, transaction);
         order.Parameters.AddWithValue("@number", orderNumber);
         order.Parameters.AddWithValue("@customerId", customerId);
         order.Parameters.AddWithValue("@date", createdAt);
@@ -52,12 +54,26 @@ public sealed class OrderCancellationFinancialMovementIntegrationTests
         var advanceReference = $"{orderNumber}:CustomerAdvanceRefund";
         var paymentReference = $"{orderNumber}:CustomerPaymentRefund";
         var reversalReference = $"{orderNumber}:RevenueReversal";
-        await using var payment = new SqlCommand("INSERT INTO dbo.Payments (OrderID,PaymentDate,Amount,PaymentMethod,ReferenceNo,CreatedDate,PaymentKind) VALUES (@orderId,@date,40,N'Cash',@advance,@date,N'Advance'),(@orderId,@date,60,N'Cash',@payment,@date,N'DebtCollection')", connection);
+        await using var payment = new SqlCommand("INSERT INTO dbo.Payments (OrderID,PaymentDate,Amount,PaymentMethod,ReferenceNo,CreatedDate,PaymentKind) VALUES (@orderId,@date,40,N'Cash',@advance,@date,N'Advance'),(@orderId,@date,60,N'Cash',@payment,@date,N'DebtCollection')", connection, transaction);
         payment.Parameters.AddWithValue("@orderId", orderId);
         payment.Parameters.AddWithValue("@date", createdAt);
         payment.Parameters.AddWithValue("@advance", $"{orderNumber}:advance-original");
         payment.Parameters.AddWithValue("@payment", $"{orderNumber}:payment-original");
         await payment.ExecuteNonQueryAsync();
+
+        await AccountingEventPostingGateway.PostAsync(
+            connection,
+            transaction,
+            AccountingEventType.RevenueRecognizedOrder,
+            130m,
+            null,
+            orderId,
+            null,
+            null,
+            $"{orderNumber}:RevenueRecognized",
+            $"Revenue recognized for cancellation fixture {orderNumber}",
+            CancellationToken.None);
+        await transaction.CommitAsync();
         return new Fixture(repository, orderId, advanceReference, paymentReference, reversalReference);
     }
 
@@ -70,6 +86,7 @@ DELETE jel FROM dbo.JournalEntryLines jel INNER JOIN dbo.JournalEntries je ON je
 DELETE FROM dbo.JournalEntries WHERE ReferenceNumber LIKE @orderPrefix;
 DELETE FROM dbo.FinancialTransactions WHERE ReferenceNumber LIKE @orderPrefix;
 DELETE FROM dbo.CustomerLedgerEntries WHERE ReferenceNumber LIKE @orderPrefix;
+DELETE ae FROM dbo.AccountingEvents ae LEFT JOIN dbo.Payments p ON p.PaymentID=ae.PaymentId WHERE ae.OrderId=@orderId OR p.OrderID=@orderId OR ae.OriginalAccountingEventId IN (SELECT AccountingEventId FROM dbo.AccountingEvents WHERE OrderId=@orderId);
 DELETE FROM dbo.Payments WHERE OrderID=@orderId;
 DELETE FROM dbo.Orders WHERE OrderID=@orderId;", connection);
         command.Parameters.AddWithValue("@orderPrefix", fixture.AdvanceReference[..fixture.AdvanceReference.IndexOf(':')]+":%");

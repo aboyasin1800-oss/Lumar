@@ -54,6 +54,8 @@ public sealed class GoodsReceiptOperationsController(
     {
         var user = await userContext.GetCurrentUserAsync(cancellationToken);
         if (user is null) return (null, Unauthorized());
+        if (!Es7PermissionPolicy.HasPermission(user, permission))
+            return (null, StatusCode(StatusCodes.Status403Forbidden, "ليست لديك صلاحية تنفيذ عملية الاستلام هذه."));
         return (user, null);
     }
 

@@ -26,7 +26,6 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options => options.CustomSchemaIds(type => type.FullName!));
 builder.Services.Configure<DatabaseOptions>(builder.Configuration.GetSection(DatabaseOptions.SectionName));
-builder.Services.Configure<Es7OperationalTestModeOptions>(builder.Configuration.GetSection(Es7OperationalTestModeOptions.SectionName));
 builder.Services.Configure<WhatsAppOptions>(builder.Configuration.GetSection(WhatsAppOptions.SectionName));
 var workerOptions = ProductionWorkerOptions.Resolve(builder.Configuration, builder.Environment.IsProduction());
 builder.Services.Configure<CampaignMediaOptions>(builder.Configuration.GetSection(CampaignMediaOptions.SectionName));
@@ -60,7 +59,6 @@ builder.Services.AddDataProtection()
     .SetApplicationName("LUMAR_ERP_API_V2")
     .PersistKeysToFileSystem(new DirectoryInfo(resolvedKeysPath));
 
-builder.Services.AddSingleton<Es7OperationalTestMode>();
 builder.Services.AddSingleton<ReadOnlySqlConnectionFactory>();
 builder.Services.AddSingleton<OperationalSqlConnectionFactory>();
 var campaignMediaRoot = Environment.GetEnvironmentVariable("LUMAR_CAMPAIGN_MEDIA_ROOT")

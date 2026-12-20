@@ -34,8 +34,11 @@ class TailoringOrderDocumentsPrinting {
     OrderRepository? repository,
     bool includeTracking = true,
   }) async {
-    final data = await (repository ?? OrderRepository())
-        .getDetails(orderId, includeTracking: includeTracking);
+    final data = await (repository ?? OrderRepository()).getDetails(
+      orderId,
+      includeTracking: includeTracking,
+      includeExtendedData: false,
+    );
     if (data.order.id != orderId) {
       throw StateError('تعذر تحميل بيانات الطلب المحفوظ.');
     }
@@ -98,10 +101,17 @@ class TailoringOrderDocumentsPrinting {
       '[PrintTiming] LIVE_DATA_LOAD_MS=${stopwatch.elapsedMilliseconds}',
     );
     final bytes = await _buildDocument(data, finalInvoice: false);
-    final result = await _execute(context, bytes, 'إيصال طلب تفصيل',
-        'tailoring_receipt_${data.order.number}');
-    debugPrint(
-        '[PrintTiming] TOTAL_PRINT_MS=${stopwatch.elapsedMilliseconds}');
+    final suggestedName = DocumentPrintSupport.buildPrintPdfFileName(
+      [data.customer.name, 'سند قبض', data.order.number],
+      fallbackTitle: 'إيصال طلب تفصيل',
+    );
+    final result = await _execute(
+      context,
+      bytes,
+      'إيصال طلب تفصيل',
+      suggestedName,
+    );
+    debugPrint('[PrintTiming] TOTAL_PRINT_MS=${stopwatch.elapsedMilliseconds}');
     return result;
   }
 
@@ -116,13 +126,17 @@ class TailoringOrderDocumentsPrinting {
       '[PrintTiming] LIVE_DATA_LOAD_MS=${stopwatch.elapsedMilliseconds}',
     );
     final bytes = await _buildDocument(data, finalInvoice: true);
+    final suggestedName = DocumentPrintSupport.buildPrintPdfFileName(
+      [data.customer.name, data.order.number],
+      fallbackTitle: 'الفاتورة النهائية لطلب تفصيل',
+    );
     final result = await _execute(
-        context,
-        bytes,
-        'الفاتورة النهائية لطلب تفصيل',
-        'tailoring_invoice_${data.order.number}');
-    debugPrint(
-        '[PrintTiming] TOTAL_PRINT_MS=${stopwatch.elapsedMilliseconds}');
+      context,
+      bytes,
+      'الفاتورة النهائية لطلب تفصيل',
+      suggestedName,
+    );
+    debugPrint('[PrintTiming] TOTAL_PRINT_MS=${stopwatch.elapsedMilliseconds}');
     return result;
   }
 
@@ -195,7 +209,6 @@ class TailoringOrderDocumentsPrinting {
           style: pw.TextStyle(font: font, fontWeight: pw.FontWeight.bold)),
       detail('الاسم: ${data.customer.name}'),
       detail('الكود: ${data.customer.code ?? '-'}'),
-      detail('الهاتف: ${data.customer.phoneNumber ?? '-'}'),
     ];
     final orderDate = detail(
         'تاريخ الطلب: ${dateFormat.format(finalInvoice ? data.order.createdDate : data.order.orderDate)}');
@@ -427,7 +440,14 @@ class TailoringOrderDocumentsPrinting {
     debugPrint(
       '[PrintTiming] TIME_BEFORE_LAYOUTPDF_MS=${stopwatch.elapsedMilliseconds}',
     );
-    await Printing.layoutPdf(onLayout: (_) => bytes);
+    final suggestedName = DocumentPrintSupport.buildPrintPdfFileName(
+      [baseName],
+      fallbackTitle: title,
+    );
+    await Printing.layoutPdf(
+      name: suggestedName,
+      onLayout: (_) => bytes,
+    );
     debugPrint(
       '[PrintTiming] LAYOUTPDF_RETURN_MS=${stopwatch.elapsedMilliseconds}',
     );

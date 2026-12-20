@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 
 import '../core/app_navigation.dart';
+import '../core/customer_phone_privacy.dart';
 import '../core/measurement_snapshot.dart';
 import '../core/ui_palette.dart';
 import '../services/auth_state.dart';
@@ -1799,7 +1800,7 @@ class _ProductionOrderDetailScreenState
                         _InfoChip(label: 'اسم العميل', value: customerName),
                         _InfoChip(
                             label: 'رقم الهاتف',
-                            value: phone.isEmpty ? '-' : phone),
+                            value: CustomerPhonePrivacy.maskForDisplay(phone)),
                         _InfoChip(
                             label: 'تاريخ الطلب',
                             value: formatDate(requestDate)),
@@ -2812,7 +2813,10 @@ class _ProductionPieceDetailsScreenState
                   children: [
                     DetailField('كود العميل', card['customerCode']),
                     DetailField('اسم العميل', card['customerName']),
-                    DetailField('الهاتف', card['phoneNumber']),
+                    DetailField(
+                      'الهاتف',
+                      CustomerPhonePrivacy.maskForDisplay(card['phoneNumber']?.toString()),
+                    ),
                     DetailField('رقم الطلب', card['orderNumber']),
                     DetailField(
                         'تاريخ التسليم', formatDate(card['deliveryDate'])),
@@ -4304,7 +4308,7 @@ class _DeliveryTabState extends State<DeliveryTab> {
                         title: Text(
                             '${entry['orderNumber']} - ${entry['customerName'] ?? '-'}'),
                         subtitle: Text(
-                            '${entry['customerCode'] ?? '-'}  •  ${entry['phoneNumber'] ?? '-'}'),
+                            '${entry['customerCode'] ?? '-'}  •  ${CustomerPhonePrivacy.maskForDisplay(entry['phoneNumber']?.toString())}'),
                         trailing: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             crossAxisAlignment: CrossAxisAlignment.end,

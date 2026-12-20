@@ -52,7 +52,11 @@ END
 
 // Icon with lowest ID value placed first to ensure application icon
 // remains consistent on all systems.
+#ifdef LUMAR_PRODUCTION_BUILD
+IDI_APP_ICON            ICON                    "resources\\branding\\lumar_production.ico"
+#else
 IDI_APP_ICON            ICON                    "resources\\app_icon.ico"
+#endif
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -90,12 +94,21 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.example" "\0"
+#ifdef LUMAR_PRODUCTION_BUILD
+            VALUE "FileDescription", "LUMAR - Production" "\0"
+            VALUE "FileVersion", VERSION_AS_STRING "\0"
+            VALUE "InternalName", "LUMAR_Production" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 LUMAR. All rights reserved." "\0"
+            VALUE "OriginalFilename", "LUMAR_Production.exe" "\0"
+            VALUE "ProductName", "LUMAR" "\0"
+#else
             VALUE "FileDescription", "tailoring_system" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "tailoring_system" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.example. All rights reserved." "\0"
             VALUE "OriginalFilename", "tailoring_system.exe" "\0"
             VALUE "ProductName", "tailoring_system" "\0"
+#endif
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END
