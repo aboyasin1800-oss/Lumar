@@ -6,7 +6,14 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:tailoring_system/models/loyalty_models.dart';
 import 'package:tailoring_system/repositories/loyalty_repository.dart';
+import 'package:tailoring_system/screens/loyalty/loyalty_redemption_screen.dart';
 import 'package:tailoring_system/screens/loyalty/loyalty_transactions_screen.dart';
+import 'package:tailoring_system/services/auth_state.dart';
+
+class _FakeAuth extends AuthState {
+  @override
+  String? get token => 'test-session';
+}
 
 class _RecordingLoyaltyRepository extends LoyaltyRepository {
   int? lastCustomerId;
@@ -36,6 +43,72 @@ class _RecordingLoyaltyRepository extends LoyaltyRepository {
 }
 
 void main() {
+  testWidgets('customer selection uses session and keeps invalid redemption blocked',
+      (tester) async {
+    final requests = <String>[];
+    final client = MockClient((request) async {
+      final path = request.url.path;
+      requests.add('${request.method} $path');
+      if (path == '/orders') {
+        expect(request.headers['authorization'], 'Bearer test-session');
+        return http.Response(jsonEncode([
+          {'orderId': 10, 'orderNumber': 'A10', 'customerId': 1, 'remainingAmount': 20},
+          {'orderId': 11, 'orderNumber': 'PAID', 'customerId': 1, 'remainingAmount': 0},
+          {'orderId': 12, 'orderNumber': 'OTHER', 'customerId': 2, 'remainingAmount': 40},
+        ]), 200);
+      }
+      if (path == '/customers/search') {
+        return http.Response(jsonEncode([
+          {'customerId': 1, 'customerName': 'Customer One'},
+        ]), 200);
+      }
+      if (path == '/api/loyalty/customers/1/account') {
+        return http.Response(jsonEncode({'customerId': 1, 'currentPoints': 50}), 200);
+      }
+      if (path == '/api/loyalty-management/program-settings') {
+        return http.Response(jsonEncode([{'pointMonetaryValue': 1}]), 200);
+      }
+      if (path == '/api/loyalty-redemptions/preview') {
+        expect(jsonDecode(request.body), containsPair('orderId', 10));
+        return http.Response(jsonEncode({
+          'isValid': false,
+          'validationMessage': 'الرصيد غير كافٍ',
+        }), 200, headers: {'content-type': 'application/json; charset=utf-8'});
+      }
+      return http.Response('{}', 404);
+    });
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      home: LoyaltyRedemptionScreen(
+        repository: LoyaltyRepository(client: client, auth: _FakeAuth()),
+      ),
+    ));
+    await tester.enterText(find.byType(TextField).first, 'Customer');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Customer One'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('الرصيد الحالي: 50.0'), findsOneWidget);
+    await tester.tap(find.byType(DropdownButtonFormField<int>));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('A10'), findsOneWidget);
+    expect(find.textContaining('PAID'), findsNothing);
+    expect(find.textContaining('OTHER'), findsNothing);
+    await tester.tap(find.textContaining('A10').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '100');
+    await tester.tap(find.text('معاينة الاستبدال'));
+    await tester.pumpAndSettle();
+    expect(requests, contains('POST /api/loyalty-redemptions/preview'));
+    await tester.ensureVisible(find.text('الرصيد غير كافٍ'));
+    await tester.pumpAndSettle();
+    expect(find.text('الرصيد غير كافٍ'), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'تنفيذ الاستبدال')).onPressed, isNull);
+    expect(requests, isNot(contains('POST /api/loyalty-redemptions/apply')));
+  });
+
   test('program settings fetches the active loyalty-management endpoint', () async {
     final client = MockClient((request) async {
       expect(request.method, 'GET');

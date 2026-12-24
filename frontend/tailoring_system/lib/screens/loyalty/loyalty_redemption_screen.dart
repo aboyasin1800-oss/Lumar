@@ -8,9 +8,10 @@ import '../../models/loyalty_models.dart';
 import '../../repositories/loyalty_repository.dart';
 
 class LoyaltyRedemptionScreen extends StatefulWidget {
-  const LoyaltyRedemptionScreen({super.key, this.customerId});
+  const LoyaltyRedemptionScreen({super.key, this.customerId, this.repository});
 
   final int? customerId;
+  final LoyaltyRepository? repository;
 
   @override
   State<LoyaltyRedemptionScreen> createState() =>
@@ -18,7 +19,8 @@ class LoyaltyRedemptionScreen extends StatefulWidget {
 }
 
 class _LoyaltyRedemptionScreenState extends State<LoyaltyRedemptionScreen> {
-  final LoyaltyRepository _repository = LoyaltyRepository();
+  late final LoyaltyRepository _repository =
+      widget.repository ?? LoyaltyRepository();
   final _customerController = TextEditingController();
   final _pointsController = TextEditingController();
   Timer? _searchTimer;
@@ -91,6 +93,9 @@ class _LoyaltyRedemptionScreenState extends State<LoyaltyRedemptionScreen> {
       _customerController.text =
           customer.customerName ?? '${customer.customerId}';
       _loading = true;
+      _account = null;
+      _orders = const [];
+      _orderId = null;
       _preview = null;
       _result = null;
     });
@@ -99,7 +104,7 @@ class _LoyaltyRedemptionScreenState extends State<LoyaltyRedemptionScreen> {
         _repository.getAccount(customer.customerId),
         _repository.getOrders(),
       ]);
-      if (!mounted) return;
+      if (!mounted || _customer?.customerId != customer.customerId) return;
       final allOrders = values[1] as List<Map<String, dynamic>>;
       setState(() {
         _account = values[0] as LoyaltyAccount;
@@ -110,9 +115,13 @@ class _LoyaltyRedemptionScreenState extends State<LoyaltyRedemptionScreen> {
             .toList();
       });
     } catch (error) {
-      _showError(error);
+      if (mounted && _customer?.customerId == customer.customerId) {
+        _showError(error);
+      }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && _customer?.customerId == customer.customerId) {
+        setState(() => _loading = false);
+      }
     }
   }
 

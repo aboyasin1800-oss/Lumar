@@ -3,10 +3,14 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../core/authenticated_api_client.dart';
 import '../models/loyalty_models.dart';
+import '../services/auth_state.dart';
 
 class LoyaltyRepository {
-  LoyaltyRepository({http.Client? client}) : _client = client ?? http.Client();
+  LoyaltyRepository({http.Client? client, AuthState? auth})
+      : _client = client ?? http.Client(),
+        _auth = auth ?? AuthState.instance;
 
   static const _baseUrl = String.fromEnvironment(
     'LUMAR_API_URL',
@@ -14,6 +18,7 @@ class LoyaltyRepository {
   );
 
   final http.Client _client;
+  final AuthState _auth;
 
   Future<LoyaltyDashboardData> getDashboard() => _getJson(
         '/api/loyalty/dashboard',
@@ -83,10 +88,14 @@ class LoyaltyRepository {
     );
   }
 
-  Future<List<Map<String, dynamic>>> getOrders() => _getList(
-        '/orders',
-        (json) => Map<String, dynamic>.from(json as Map),
-      );
+  Future<List<Map<String, dynamic>>> getOrders() async =>
+      (await AuthenticatedApiClient(
+        auth: _auth,
+        client: _client,
+        baseUrl: _baseUrl,
+      ).getList('/orders'))
+          .map((json) => Map<String, dynamic>.from(json as Map))
+          .toList();
 
   Future<T> _getJson<T>(String path, T Function(dynamic json) fromJson) async {
     return _getJsonUri(Uri.parse('$_baseUrl$path'), fromJson);

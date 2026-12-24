@@ -2316,16 +2316,16 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         : points.toStringAsFixed(2);
   }
 
-  Future<void> _loadFabricStockData() async {
+  Future<bool> _loadFabricStockData() async {
     final epoch = _draftEpoch;
     try {
       final response = await http.get(Uri.parse('$_baseUrl/inventory/fabrics'));
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        return;
+        return false;
       }
       final decoded = jsonDecode(response.body);
       if (decoded is! List) {
-        return;
+        return false;
       }
       final entries = decoded.whereType<Map<String, dynamic>>();
       final nextStock = <String, _FabricStockSnapshot>{};
@@ -2369,15 +2369,17 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
           availableInches: quantityInch,
         );
       }
-      if (!_isCurrentDraft(epoch)) return;
+      if (!_isCurrentDraft(epoch)) return false;
       _fabricStockByCode
         ..clear()
         ..addAll(nextStock);
       for (var index = 0; index < piecesCount; index++) {
         _notifyPieceChanged(index);
       }
+      return true;
     } catch (error) {
       debugPrint('Failed to load fabric stock: $error');
+      return false;
     }
   }
 
@@ -4689,13 +4691,65 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     );
   }
 
-  void _advanceFromFabric(int pieceIndex) {
-    if (fabricCodeControllers[pieceIndex].text.trim().isEmpty) {
+  Future<void> _advanceFromFabric(int pieceIndex) async {
+    final epoch = _draftEpoch;
+    final controller = fabricCodeControllers[pieceIndex];
+    final input = controller.text.trim();
+    if (input.isEmpty) {
       _showMessage('أدخل كود القماش قبل المتابعة.');
       _requestFocusAfterFrame(_pieceFocusNodes[pieceIndex].fabricCode);
       return;
     }
+    var code = input.toUpperCase();
+    if (RegExp(r'^\d+$').hasMatch(input)) {
+      try {
+        final response = await http.get(
+            Uri.parse('$_baseUrl/settings/code-prefixes/FabricCodePrefix'));
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          throw const FormatException();
+        }
+        final setting = jsonDecode(response.body) as Map<String, dynamic>;
+        final prefix = (setting['currentValue'] ?? '').toString().trim();
+        if (prefix.isEmpty) throw const FormatException();
+        code = '${prefix.toUpperCase()}$input';
+      } catch (_) {
+        if (_isCurrentDraft(epoch, pieceIndex) && controller.text.trim() == input) {
+          _showMessage('تعذر تحميل بادئة كود القماش. حاول مجددًا.');
+        }
+        return;
+      }
+    }
+    if (!_isCurrentDraft(epoch, pieceIndex) || controller.text.trim() != input) {
+      return;
+    }
+    if (!_fabricStockByCode.containsKey(code) && !await _loadFabricStockData()) {
+      if (_isCurrentDraft(epoch, pieceIndex) && controller.text.trim() == input) {
+        _showMessage('تعذر تحميل بيانات الأقمشة. حاول مجددًا.');
+      }
+      return;
+    }
+    if (!_isCurrentDraft(epoch, pieceIndex) || controller.text.trim() != input) {
+      return;
+    }
+    if (!_fabricStockByCode.containsKey(code)) {
+      fabricTypeControllers[pieceIndex].clear();
+      fabricColorControllers[pieceIndex].clear();
+      catalogNumberControllers[pieceIndex].clear();
+      availableInchesControllers[pieceIndex].clear();
+      _invalidatePricing(pieceIndex);
+      _notifyPieceChanged(pieceIndex);
+      _showMessage('لم يتم العثور على القماش بهذا الكود.');
+      return;
+    }
+    controller.text = code;
+    _invalidatePricing(pieceIndex);
+    await _syncFabricDataForPiece(pieceIndex);
+    if (!_isCurrentDraft(epoch, pieceIndex) || controller.text.trim() != code) {
+      return;
+    }
+    _notifyPieceChanged(pieceIndex);
     _requestFocusAfterFrame(_pieceFocusNodes[pieceIndex].quantity);
+    unawaited(_schedulePricing(pieceIndex));
   }
 
   void _advanceFromQuantity(int pieceIndex) {

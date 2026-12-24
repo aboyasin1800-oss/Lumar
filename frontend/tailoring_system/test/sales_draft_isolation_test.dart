@@ -19,6 +19,42 @@ import 'package:tailoring_system/services/sales_reference_cache.dart';
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
+  Future<void> checkFabricEnter(WidgetTester tester, String prefix,
+      String input, String expected) async {
+      final backend = SalesBackend()..fabricPrefix = prefix;
+      await withSalesScreen(tester, (state) async {
+        final field = find.byKey(const ValueKey('sales-piece-0-fabricCode'));
+        await tester.ensureVisible(field);
+        await tester.enterText(field, input);
+        await tester.testTextInput.receiveAction(TextInputAction.next);
+        await tester.pumpAndSettle();
+        expect(state.fabricCodeControllers[0].text, expected);
+        expect(state.fabricTypeControllers[0].text, 'قطن');
+        expect(state.fabricColorControllers[0].text, 'أبيض');
+        expect(state.catalogNumberControllers[0].text, 'CAT-12');
+      }, backend: backend, editOrderId: 81);
+  }
+  testWidgets('fabric Enter resolves numeric code', (tester) =>
+      checkFabricEnter(tester, 'FA', '00012', 'FA00012'));
+  testWidgets('fabric Enter resolves full code', (tester) =>
+      checkFabricEnter(tester, 'FA', 'FA00012', 'FA00012'));
+  testWidgets('fabric Enter uses configured prefix', (tester) =>
+      checkFabricEnter(tester, 'FAB', '00012', 'FAB00012'));
+
+  testWidgets('fabric Enter reports an unknown code without creating it', (tester) async {
+    final backend = SalesBackend();
+    await withSalesScreen(tester, (state) async {
+      final field = find.byKey(const ValueKey('sales-piece-0-fabricCode'));
+      await tester.ensureVisible(field);
+      await tester.enterText(field, '99999');
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pumpAndSettle();
+      expect(find.text('لم يتم العثور على القماش بهذا الكود.'), findsOneWidget);
+      expect(state.fabricCodeControllers[0].text, '99999');
+      expect(backend.requests.where((request) => request.startsWith('POST /inventory')), isEmpty);
+    }, backend: backend, editOrderId: 81);
+  });
+
   testWidgets('changed phone blocks save before validating pieces', (tester) async {
     await withSalesScreen(tester, (state) async {
       await tester.runAsync(() async => await state.searchCustomerByTerm('A'));
@@ -1262,6 +1298,7 @@ const _pantsFields = [
 ];
 
 class SalesBackend {
+  String fabricPrefix = 'FA';
   final orders = <Map<String, dynamic>>[];
   final committedOrders = <String, Map<String, dynamic>>{};
   final statusReferences = <String>[];
@@ -1295,6 +1332,15 @@ class SalesBackend {
   Future<http.Response> respond(http.Request request) async {
     final path = request.url.path;
     requests.add('${request.method} $path');
+    if (path == '/settings/code-prefixes/FabricCodePrefix') {
+      return jsonResponse({'key': 'FabricCodePrefix', 'currentValue': fabricPrefix});
+    }
+    if (path == '/inventory/fabrics') {
+      return jsonResponse([
+        {'fabricCode': '${fabricPrefix}00012', 'fabricType': 'قطن',
+          'fabricColor': 'أبيض', 'catalogNumber': 'CAT-12', 'availableInches': 100},
+      ]);
+    }
     if (path == '/orders/81' && request.method == 'GET') {
       return jsonResponse({
         'orderId': 81,
