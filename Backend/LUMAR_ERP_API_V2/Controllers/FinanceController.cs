@@ -2,9 +2,9 @@ using LUMAR_ERP_API_V2.Authorization;
 using LUMAR_ERP_API_V2.Data;
 using LUMAR_ERP_API_V2.DTOs.Finance;
 using LUMAR_ERP_API_V2.FinancialFoundation;
-using LUMAR_ERP_API_V2.Repositories;
 using LUMAR_ERP_API_V2.Services;
 using Microsoft.AspNetCore.Mvc;
+using System.Net.Http.Headers;
 
 namespace LUMAR_ERP_API_V2.Controllers;
 
@@ -15,7 +15,8 @@ public sealed class FinanceController(
     OperationalSqlConnectionFactory operationalConnections,
     IAuthenticatedUserContext userContext,
     CashCapitalFundingRuntime cashCapitalFundingRuntime,
-    Es7OperationalAudit audit) : ControllerBase
+    Es7OperationalAudit audit,
+    ProtectedAreasGrantService? protectedAreasGrants = null) : ControllerBase
 {
     [HttpGet("transactions")] public async Task<ActionResult<IReadOnlyList<FinancialTransactionDto>>> GetTransactions(CancellationToken ct) => Ok(await finance.GetTransactionsAsync(ct));
     [HttpGet("journal-entries")] public async Task<ActionResult<IReadOnlyList<JournalEntryDto>>> GetJournals(CancellationToken ct) => Ok(await finance.GetJournalEntriesAsync(ct));
@@ -124,8 +125,8 @@ public sealed class FinanceController(
         var user = await userContext.GetCurrentUserAsync(ct);
         if (user is null)
             return Unauthorized();
-        if (!CanFundCapital(user.Role))
-            return StatusCode(StatusCodes.Status403Forbidden, "تمويل رأس المال مقيد بصلاحية مسؤول النظام.");
+        if (!HasCapitalFundingGrant(user.UserId))
+            return StatusCode(StatusCodes.Status403Forbidden, "يلزم تفويض المناطق الحساسة لتمويل الصندوق.");
 
         await using var connection = operationalConnections.Create();
         await connection.OpenAsync(ct);
@@ -153,8 +154,8 @@ public sealed class FinanceController(
         var user = await userContext.GetCurrentUserAsync(ct);
         if (user is null)
             return Unauthorized();
-        if (!IsSystemAdministrator(user.Role))
-            return StatusCode(StatusCodes.Status403Forbidden, "عكس تمويل رأس المال مقيد بصلاحية مسؤول النظام.");
+        if (!HasCapitalFundingGrant(user.UserId))
+            return StatusCode(StatusCodes.Status403Forbidden, "يلزم تفويض المناطق الحساسة لعكس تمويل الصندوق.");
 
         await using var connection = operationalConnections.Create();
         await connection.OpenAsync(ct);
@@ -175,8 +176,16 @@ public sealed class FinanceController(
 
     [HttpPost] [HttpPut("{id:int}")] [HttpDelete("{id:int}")] [ProducesResponseType(StatusCodes.Status405MethodNotAllowed)] public IActionResult WriteDisabled() => StatusCode(StatusCodes.Status405MethodNotAllowed, "Finance writes are disabled outside approved financial operations.");
 
-    internal static bool CanFundCapital(string? role) =>
-        AuthRepository.IsAdministrativeRole(role);
+    internal bool HasCapitalFundingGrant(int userId)
+    {
+        var request = ControllerContext.HttpContext?.Request;
+        return protectedAreasGrants is not null
+            && request is not null
+            && AuthenticationHeaderValue.TryParse(request.Headers.Authorization.ToString(), out var authorization)
+            && string.Equals(authorization.Scheme, "Bearer", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(authorization.Parameter)
+            && protectedAreasGrants.IsValid(userId, authorization.Parameter, request.Headers[ProtectedAreasGrantService.HeaderName].ToString());
+    }
 
     private static bool IsSystemAdministrator(string? role)
     {

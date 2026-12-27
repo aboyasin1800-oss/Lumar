@@ -56,10 +56,32 @@ class AuthState extends ChangeNotifier {
   final _storage = const FlutterSecureStorage();
   AuthUser? user;
   String? _token;
+  String? _protectedAreasGrant;
+  DateTime? _protectedAreasGrantExpiresAtUtc;
+  int _protectedAreasGrantGeneration = 0;
+  String? protectedAreasVerificationError;
   bool initialized = false;
   bool _disposed = false;
   bool get signedIn => user != null;
   String? get token => _token;
+  String? get protectedAreasGrant {
+    final expires = _protectedAreasGrantExpiresAtUtc;
+    if (expires == null || !expires.isAfter(DateTime.now().toUtc())) {
+      clearProtectedAreasGrant();
+      return null;
+    }
+    return _protectedAreasGrant;
+  }
+
+  DateTime? get protectedAreasGrantExpiresAtUtc =>
+      protectedAreasGrant == null ? null : _protectedAreasGrantExpiresAtUtc;
+
+  void clearProtectedAreasGrant() {
+    _protectedAreasGrantGeneration++;
+    _protectedAreasGrant = null;
+    _protectedAreasGrantExpiresAtUtc = null;
+  }
+
   String? get rememberedUsername => _rememberedUsername;
   String? _rememberedUsername;
 
@@ -76,6 +98,7 @@ class AuthState extends ChangeNotifier {
   }
 
   Future<void> initialize() async {
+    clearProtectedAreasGrant();
     try {
       _rememberedUsername = await _storage.read(key: _usernameKey);
       _token = await _storage.read(key: _tokenKey);
@@ -135,6 +158,7 @@ class AuthState extends ChangeNotifier {
       } else {
         await _storage.delete(key: _tokenKey);
       }
+      clearProtectedAreasGrant();
       _token = token;
       user = currentUser;
       _notifyIfActive();
@@ -170,18 +194,67 @@ class AuthState extends ChangeNotifier {
   }
 
   Future<bool> verifyProtectedAreasPassword(String password) async {
-    if (_token == null || password.isEmpty) return false;
+    clearProtectedAreasGrant();
+    protectedAreasVerificationError = null;
+    final session = _token;
+    final generation = _protectedAreasGrantGeneration;
+    if (session == null) {
+      protectedAreasVerificationError = 'جلسة الدخول مطلوبة. سجل الدخول مجددًا.';
+      return false;
+    }
+    if (password.isEmpty) {
+      protectedAreasVerificationError = 'أدخل كلمة مرور الحماية.';
+      return false;
+    }
     try {
       final response = await _request(
         'POST',
         '/auth/protected-areas/verify',
-        token: _token,
+        token: session,
         body: {'password': password},
       ).timeout(const Duration(seconds: 10));
-      if (response.statusCode != 200) return false;
+      if (response.statusCode != 200) {
+        protectedAreasVerificationError = response.statusCode == 401
+            ? 'انتهت جلسة الدخول أو لم تعد صالحة.'
+            : response.statusCode == 404 || response.statusCode == 405
+                ? 'الخادم لا يدعم عقد المناطق المحمية المطلوب.'
+                : 'تعذر التحقق من الحماية لدى الخادم.';
+        return false;
+      }
       final json = jsonDecode(response.body) as Map<String, dynamic>;
-      return json['verified'] == true;
+      if (_token != session || generation != _protectedAreasGrantGeneration) {
+        protectedAreasVerificationError = 'تغيرت جلسة الحماية. أعد المحاولة.';
+        return false;
+      }
+      if (json['verified'] == false) {
+        protectedAreasVerificationError = 'كلمة مرور الحماية غير صحيحة.';
+        return false;
+      }
+      final grant = json['grantToken'];
+      final expires = DateTime.tryParse(json['expiresAtUtc'] as String? ?? '');
+      if (json['verified'] != true ||
+          grant is! String ||
+          grant.isEmpty ||
+          expires == null ||
+          !expires.isAfter(DateTime.now().toUtc())) {
+        protectedAreasVerificationError =
+            'استجابة الخادم لا تتضمن تصريح حماية صالحًا.';
+        return false;
+      }
+      _protectedAreasGrant = grant;
+      _protectedAreasGrantExpiresAtUtc = expires.toUtc();
+      return true;
+    } on TimeoutException {
+      protectedAreasVerificationError = 'انتهت مهلة الاتصال بالخادم.';
+      return false;
+    } on SocketException {
+      protectedAreasVerificationError = 'تعذر الاتصال بالخادم.';
+      return false;
+    } on HttpException {
+      protectedAreasVerificationError = 'تعذر الاتصال بالخادم.';
+      return false;
     } catch (_) {
+      protectedAreasVerificationError = 'استجابة الخادم للحماية غير صالحة.';
       return false;
     }
   }
@@ -295,6 +368,7 @@ class AuthState extends ChangeNotifier {
           await _storage.write(key: _tokenKey, value: token);
           await _storage.write(key: _usernameKey, value: username.trim());
         }
+        clearProtectedAreasGrant();
         _token = token;
         user = currentUser;
         _notifyIfActive();
@@ -403,6 +477,7 @@ class AuthState extends ChangeNotifier {
 
   Future<void> logout() async {
     if (_disposed) return;
+    clearProtectedAreasGrant();
     if (_token != null) {
       await _request('POST', '/auth/logout', token: _token);
     }
@@ -423,6 +498,7 @@ class AuthState extends ChangeNotifier {
           : 'تعذر تغيير اسم المستخدم.';
     }
     final json = jsonDecode(response.body) as Map<String, dynamic>;
+    clearProtectedAreasGrant();
     _token = json['token'] as String;
     user = AuthUser.fromJson(json['user'] as Map<String, dynamic>);
     await _storage.write(key: _tokenKey, value: _token);

@@ -1053,9 +1053,11 @@ class _LedgerAccountDetailsScreenState
 }
 
 class CashAccountsScreen extends StatefulWidget {
-  const CashAccountsScreen({this.embedded = false, this.auth, super.key});
+  const CashAccountsScreen(
+      {this.embedded = false, this.auth, this.repository, super.key});
   final bool embedded;
   final AuthState? auth;
+  final FinanceRepository? repository;
   @override
   State<CashAccountsScreen> createState() => _CashAccountsScreenState();
 }
@@ -1064,16 +1066,13 @@ class _CashAccountsScreenState extends State<CashAccountsScreen> {
   late Future<(List<CashAccount>, List<CashMovement>, CashReconciliation)>
       future;
   late final FinanceRepository repository;
-  bool get _canFundCapital {
-    final role = (_auth.user?.role ?? '').trim().toLowerCase();
-    return role == 'admin' || role == 'system administrator';
-  }
+  bool get _canFundCapital => _auth.signedIn;
 
   AuthState get _auth => widget.auth ?? AuthState.instance;
   @override
   void initState() {
     super.initState();
-    repository = FinanceRepository(auth: _auth);
+    repository = widget.repository ?? FinanceRepository(auth: _auth);
     future = load();
   }
 

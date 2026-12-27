@@ -132,7 +132,8 @@ class _DialogGuardProbeState extends State<_DialogGuardProbe> {
                   title: const Text('فاتورة مورد جديدة'),
                   content: TextField(
                     controller: controller,
-                    decoration: const InputDecoration(labelText: 'رقم الفاتورة'),
+                    decoration:
+                        const InputDecoration(labelText: 'رقم الفاتورة'),
                   ),
                   actions: [
                     TextButton(
@@ -141,7 +142,8 @@ class _DialogGuardProbeState extends State<_DialogGuardProbe> {
                           Navigator.of(dialogContext).pop();
                           return;
                         }
-                        final shouldDiscard = await _confirmDiscard(dialogContext);
+                        final shouldDiscard =
+                            await _confirmDiscard(dialogContext);
                         if (shouldDiscard) {
                           Navigator.of(dialogContext).pop();
                         }
@@ -226,10 +228,10 @@ class _InvoiceSaveProbeState extends State<_InvoiceSaveProbe> {
   }
 }
 
-class _FakeSupplierPurchasingRepository
-    extends SupplierPurchasingRepository {
+class _FakeSupplierPurchasingRepository extends SupplierPurchasingRepository {
   _FakeSupplierPurchasingRepository()
-      : super(AuthenticatedApiClient(auth: AuthState(baseUrl: 'http://127.0.0.1:1')));
+      : super(AuthenticatedApiClient(
+            auth: AuthState(baseUrl: 'http://127.0.0.1:1')));
 
   int createSupplierCalls = 0;
 
@@ -255,8 +257,102 @@ class _FakeSupplierPurchasingRepository
   }
 }
 
+class _ReceiptRepository extends _FakeSupplierPurchasingRepository {
+  int receiptSaveCalls = 0;
+
+  @override
+  Future<List<SupplierPurchasingSupplier>> getSuppliers() async => const [
+        SupplierPurchasingSupplier(id: 1, name: 'مورد اختبار', code: 'TEST'),
+      ];
+
+  @override
+  Future<List<SupplierPurchasingOrder>> getOrders() async => const [];
+
+  @override
+  Future<List<SupplierPurchasingInvoice>> getInvoices() async => const [];
+
+  @override
+  Future<List<SupplierPurchasingPayment>> getPayments() async => const [];
+
+  @override
+  Future<List<SupplierPurchasingReceipt>> getReceipts() async => const [];
+
+  @override
+  Future<List<SupplierPurchasingCashAccount>> getCashAccounts() async =>
+      const [];
+
+  @override
+  Future<void> createReceipt({
+    required int supplierId,
+    int? purchaseOrderId,
+    int? warehouseId,
+    required String receiptNumber,
+    required DateTime receiptDate,
+    required List<Map<String, dynamic>> items,
+    String? notes,
+  }) async {
+    receiptSaveCalls++;
+  }
+}
+
 void main() {
-  testWidgets('supplier operations no test mode button and admin operations remain available', (tester) async {
+  testWidgets('successful receipt save closes without disposed controllers',
+      (tester) async {
+    tester.view.physicalSize = const Size(1600, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final auth = AuthState(baseUrl: 'http://127.0.0.1:1')
+      ..initialized = true
+      ..user = const AuthUser(
+        userId: 1,
+        username: 'admin',
+        fullName: 'مدير الاختبار',
+        isActive: true,
+        role: 'System Administrator',
+        accountType: 'Employee',
+      );
+    final repository = _ReceiptRepository();
+    await tester.pumpWidget(MaterialApp(
+      home: SupplierPurchasingOperationsScreen(
+          auth: auth, repository: repository),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('الاستلام'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('استلام بضاعة جديد'));
+    await tester.pumpAndSettle();
+    await tester
+        .tap(find.byType(DropdownButtonFormField<SupplierPurchasingSupplier>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('مورد اختبار (TEST)').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'رقم الاستلام'), 'TEST-RECEIPT');
+    await tester.tap(find.text('إضافة صنف'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'وصف البضاعة المستلمة'),
+        'صنف اختبار');
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'الكمية المستلمة'), '2');
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'تكلفة الوحدة المستلمة'), '10');
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'العدد المستلم'), '2');
+    await tester.tap(find.text('حفظ الاستلام'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpAndSettle();
+    expect(repository.receiptSaveCalls, 1);
+    expect(find.text('استلام بضاعة جديد'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'supplier operations no test mode button and admin operations remain available',
+      (tester) async {
     final auth = AuthState(baseUrl: 'http://127.0.0.1:1')
       ..initialized = true
       ..user = const AuthUser(
@@ -292,7 +388,9 @@ void main() {
     expect(find.text('استلام بضاعة جديد'), findsNothing);
   });
 
-  testWidgets('supplier purchasing operations screen renders and handles load failure without crashing', (tester) async {
+  testWidgets(
+      'supplier purchasing operations screen renders and handles load failure without crashing',
+      (tester) async {
     final auth = AuthState(baseUrl: 'http://127.0.0.1:1');
 
     await tester.pumpWidget(
@@ -306,7 +404,9 @@ void main() {
     expect(find.text('الموردون والمشتريات'), findsOneWidget);
   });
 
-  testWidgets('adding supplier cancel direct and with data creates no supplier and keeps screen stable', (tester) async {
+  testWidgets(
+      'adding supplier cancel direct and with data creates no supplier and keeps screen stable',
+      (tester) async {
     final auth = AuthState(baseUrl: 'http://127.0.0.1:1')
       ..initialized = true
       ..user = const AuthUser(
@@ -356,7 +456,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('adding supplier valid save still creates supplier once', (tester) async {
+  testWidgets('adding supplier valid save still creates supplier once',
+      (tester) async {
     final auth = AuthState(baseUrl: 'http://127.0.0.1:1')
       ..initialized = true
       ..user = const AuthUser(
@@ -396,7 +497,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('removing a dialog row should not dispose active text controllers while the dialog is still mounted', (tester) async {
+  testWidgets(
+      'removing a dialog row should not dispose active text controllers while the dialog is still mounted',
+      (tester) async {
     await tester.pumpWidget(MaterialApp(home: const _LineLifecycleProbe()));
     await tester.tap(find.text('فتح الحوار'));
     await tester.pumpAndSettle();
@@ -407,7 +510,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('single-line invoice dialog saves once without framework assertion', (tester) async {
+  testWidgets(
+      'single-line invoice dialog saves once without framework assertion',
+      (tester) async {
     await tester.pumpWidget(const MaterialApp(home: _InvoiceSaveProbe()));
     await tester.tap(find.text('فتح الحوار'));
     await tester.pumpAndSettle();
@@ -419,12 +524,15 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    final state = tester.state(find.byType(_InvoiceSaveProbe)) as _InvoiceSaveProbeState;
+    final state =
+        tester.state(find.byType(_InvoiceSaveProbe)) as _InvoiceSaveProbeState;
     expect(state.saveCount, 1);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('dirty dialog stays open when tapping outside the barrier and confirms before cancel', (tester) async {
+  testWidgets(
+      'dirty dialog stays open when tapping outside the barrier and confirms before cancel',
+      (tester) async {
     await tester.pumpWidget(const MaterialApp(home: _DialogGuardProbe()));
     await tester.tap(find.text('فتح الحوار'));
     await tester.pumpAndSettle();
@@ -447,16 +555,20 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  test('fabric invoice itemCount remains nullable when blank and rejects invalid numeric text', () {
+  test(
+      'fabric invoice itemCount remains nullable when blank and rejects invalid numeric text',
+      () {
     expect(SupplierPurchasingOperationsScreen.parseOptionalDecimal(''), isNull);
-    expect(SupplierPurchasingOperationsScreen.parseOptionalDecimal('12.5'), 12.5);
+    expect(
+        SupplierPurchasingOperationsScreen.parseOptionalDecimal('12.5'), 12.5);
     expect(
       () => SupplierPurchasingOperationsScreen.parseOptionalDecimal('abc'),
       throwsFormatException,
     );
   });
 
-  test('fabric invoice validation requires a positive roll count before save', () {
+  test('fabric invoice validation requires a positive roll count before save',
+      () {
     expect(
       SupplierPurchasingOperationsScreen.validateInvoiceLine(
         invoiceType: 'fabric',

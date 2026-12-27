@@ -6,8 +6,157 @@ using Xunit;
 
 namespace LUMAR_ERP_API_V2.Tests;
 
+public sealed class CashCapitalFundingIsolatedFactAttribute : FactAttribute
+{
+    public CashCapitalFundingIsolatedFactAttribute()
+    {
+        if (Environment.GetEnvironmentVariable("LUMAR_CAPITAL_FUNDING_ISOLATED_WRITE") != "1")
+            Skip = "Set LUMAR_CAPITAL_FUNDING_ISOLATED_WRITE=1 to enable isolated transactional writes.";
+    }
+}
+
 public sealed class CashCapitalFundingIntegrationTests
 {
+    [CashCapitalFundingIsolatedFact]
+    public async Task CapitalFunding_IsolatedDatabase_RollsBackBalancedFundingAndReversal()
+    {
+        const string server = @"YASIN-YASIN\SQLEXPRESS";
+        const string database = "LUMAR_FABRIC_IDENTITY_R3_TEST";
+        var connectionString = new SqlConnectionStringBuilder
+        {
+            DataSource = server,
+            InitialCatalog = database,
+            IntegratedSecurity = true,
+            TrustServerCertificate = true
+        }.ConnectionString;
+
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using (var identity = new SqlCommand("SELECT @@SERVERNAME, DB_NAME();", connection))
+        await using (var reader = await identity.ExecuteReaderAsync())
+        {
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal(server, reader.GetString(0), ignoreCase: true);
+            Assert.Equal(database, reader.GetString(1), ignoreCase: true);
+        }
+
+        var sourceOperationId = Guid.NewGuid();
+        var reversalOperationId = Guid.NewGuid();
+        var failedOperationId = Guid.NewGuid();
+        var cashAccountId = 0;
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable);
+        try
+        {
+            await using (var setup = new SqlCommand("""
+                IF @@SERVERNAME <> N'YASIN-YASIN\SQLEXPRESS' OR DB_NAME() <> N'LUMAR_FABRIC_IDENTITY_R3_TEST'
+                    THROW 52800, N'Unexpected isolated test database.', 1;
+                IF EXISTS (SELECT 1 FROM dbo.LedgerAccounts WHERE AccountCode IN (N'1000', N'3000'))
+                   OR EXISTS (SELECT 1 FROM dbo.AccountRoleMappings WHERE AccountRole IN (N'Cash', N'OwnerCapital'))
+                   OR EXISTS (SELECT 1 FROM dbo.AccountingEventDefinitions WHERE AccountingEventType IN (33, 36))
+                    THROW 52801, N'Isolated capital funding test fixture already exists.', 1;
+
+                INSERT dbo.LedgerAccounts (AccountCode, AccountName, AccountType, IsActive, CreatedAt)
+                VALUES (N'1000', N'Isolated test cash', N'Asset', 1, SYSUTCDATETIME()),
+                       (N'3000', N'Isolated test capital', N'Equity', 1, SYSUTCDATETIME());
+                DECLARE @cashLedgerId int = (SELECT LedgerAccountId FROM dbo.LedgerAccounts WHERE AccountCode=N'1000');
+                DECLARE @capitalLedgerId int = (SELECT LedgerAccountId FROM dbo.LedgerAccounts WHERE AccountCode=N'3000');
+                INSERT dbo.AccountRoleMappings (AccountRole, LedgerAccountId, IsEnabled)
+                VALUES (N'Cash', @cashLedgerId, 1), (N'OwnerCapital', @capitalLedgerId, 1);
+                INSERT dbo.AccountingEventDefinitions
+                    (AccountingEventType, EventName, SourceType, DebitAccountRole, CreditAccountRole,
+                     CashDirection, RequiresCashMovement, LiabilityImpact, ExpenseImpact, InventoryImpact,
+                     IsEnabled, IsBusinessRuntimeEnabled)
+                VALUES (33, N'Reversal', N'AccountingEvent', NULL, NULL, NULL, 0, 0, 0, 0, 1, 0),
+                       (36, N'CapitalCashFunding', N'CapitalFunding', N'Cash', N'OwnerCapital', 1, 1, 0, 0, 0, 1, 0);
+                INSERT dbo.CashAccounts
+                    (AccountName, CurrentBalance, IsActive, CreatedAt, CashAccountType, CurrencyCode,
+                     LedgerControlAccountId, AllowsReceipts, AllowsDisbursements)
+                OUTPUT INSERTED.CashAccountId
+                VALUES (N'Isolated capital funding test', 0, 1, SYSUTCDATETIME(), 1, N'YER', @cashLedgerId, 1, 1);
+                """, connection, transaction))
+            {
+                cashAccountId = Convert.ToInt32(await setup.ExecuteScalarAsync());
+            }
+
+            var runtime = new CashCapitalFundingRuntime();
+            var request = new CreateCashCapitalFundingRequestDto(cashAccountId, 1234.56m,
+                new DateOnly(2026, 12, 5), $"ISOLATED-CAP-{Guid.NewGuid():N}", "Isolated test", sourceOperationId);
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => runtime.FundAsync(connection, transaction,
+                request with { Amount = 0 }, "isolated-test", CancellationToken.None));
+
+            var created = await runtime.FundAsync(connection, transaction, request, "isolated-test", CancellationToken.None);
+            Assert.False(created.IsExisting);
+            Assert.Equal(request.Amount, await ReadCashBalanceAsync(connection, transaction, cashAccountId));
+            var replay = await runtime.FundAsync(connection, transaction, request, "isolated-test", CancellationToken.None);
+            Assert.True(replay.IsExisting);
+            Assert.Equal(created.CapitalFundingTransactionId, replay.CapitalFundingTransactionId);
+            Assert.Equal(created.AccountingEventId, replay.AccountingEventId);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.FundAsync(connection, transaction,
+                request with { Amount = request.Amount + 1 }, "isolated-test", CancellationToken.None));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.ReverseAsync(connection, transaction,
+                new ReverseCashCapitalFundingRequestDto(long.MaxValue, Guid.NewGuid(), "missing funding"),
+                "isolated-test", CancellationToken.None));
+
+            var reversalRequest = new ReverseCashCapitalFundingRequestDto(created.CapitalFundingTransactionId, reversalOperationId, "isolated reversal");
+            var reversal = await runtime.ReverseAsync(connection, transaction, reversalRequest, "isolated-test", CancellationToken.None);
+            Assert.False(reversal.IsExisting);
+            var reversalReplay = await runtime.ReverseAsync(connection, transaction, reversalRequest, "isolated-test", CancellationToken.None);
+            Assert.True(reversalReplay.IsExisting);
+            Assert.Equal(reversal.ReversalAccountingEventId, reversalReplay.ReversalAccountingEventId);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.ReverseAsync(connection, transaction,
+                reversalRequest with { SourceOperationId = Guid.NewGuid() }, "isolated-test", CancellationToken.None));
+
+            Assert.Equal(0m, await ReadCashBalanceAsync(connection, transaction, cashAccountId));
+            Assert.Equal(1, await CountAsync(connection, transaction,
+                "SELECT COUNT(*) FROM dbo.CapitalFundingTransactions WHERE SourceOperationId=@sourceOperationId AND Status=N'Reversed'", sourceOperationId));
+            Assert.Equal(1, await CountAsync(connection, transaction,
+                "SELECT COUNT(*) FROM dbo.AccountingEvents WHERE OriginalAccountingEventId=@eventId", created.AccountingEventId));
+            foreach (var eventId in new[] { created.AccountingEventId, reversal.ReversalAccountingEventId })
+            {
+                Assert.Equal(1, await CountAsync(connection, transaction,
+                    "SELECT COUNT(*) FROM dbo.CashMovements WHERE AccountingEventId=@eventId", eventId));
+                Assert.Equal(1, await CountAsync(connection, transaction,
+                    "SELECT COUNT(*) FROM dbo.JournalEntries WHERE AccountingEventId=@eventId", eventId));
+                Assert.Equal(0m, await ScalarDecimalAsync(connection, transaction,
+                    "SELECT COALESCE(SUM(DebitAmount-CreditAmount),0) FROM dbo.JournalEntryLines jel JOIN dbo.JournalEntries je ON je.JournalEntryId=jel.JournalEntryId WHERE je.AccountingEventId=@eventId", eventId));
+            }
+            Assert.Equal(1, await CountAsync(connection, transaction,
+                "SELECT COUNT(*) FROM dbo.CashMovements WHERE AccountingEventId=@eventId AND CashDirection=1 AND Amount=@amount", created.AccountingEventId, request.Amount));
+            Assert.Equal(1, await CountAsync(connection, transaction,
+                "SELECT COUNT(*) FROM dbo.CashMovements WHERE AccountingEventId=@eventId AND CashDirection=2 AND Amount=@amount", reversal.ReversalAccountingEventId, request.Amount));
+            Assert.Equal(1, await CountAsync(connection, transaction,
+                "SELECT COUNT(*) FROM dbo.JournalEntryLines jel JOIN dbo.JournalEntries je ON je.JournalEntryId=jel.JournalEntryId JOIN dbo.LedgerAccounts la ON la.LedgerAccountId=jel.LedgerAccountId WHERE je.AccountingEventId=@eventId AND la.AccountCode=N'1000' AND jel.DebitAmount=@amount", created.AccountingEventId, request.Amount));
+            Assert.Equal(1, await CountAsync(connection, transaction,
+                "SELECT COUNT(*) FROM dbo.JournalEntryLines jel JOIN dbo.JournalEntries je ON je.JournalEntryId=jel.JournalEntryId JOIN dbo.LedgerAccounts la ON la.LedgerAccountId=jel.LedgerAccountId WHERE je.AccountingEventId=@eventId AND la.AccountCode=N'3000' AND jel.CreditAmount=@amount", created.AccountingEventId, request.Amount));
+            Assert.Equal(1, await CountAsync(connection, transaction,
+                "SELECT COUNT(*) FROM dbo.JournalEntryLines jel JOIN dbo.JournalEntries je ON je.JournalEntryId=jel.JournalEntryId JOIN dbo.LedgerAccounts la ON la.LedgerAccountId=jel.LedgerAccountId WHERE je.AccountingEventId=@eventId AND la.AccountCode=N'1000' AND jel.CreditAmount=@amount", reversal.ReversalAccountingEventId, request.Amount));
+            Assert.Equal(1, await CountAsync(connection, transaction,
+                "SELECT COUNT(*) FROM dbo.JournalEntryLines jel JOIN dbo.JournalEntries je ON je.JournalEntryId=jel.JournalEntryId JOIN dbo.LedgerAccounts la ON la.LedgerAccountId=jel.LedgerAccountId WHERE je.AccountingEventId=@eventId AND la.AccountCode=N'3000' AND jel.DebitAmount=@amount", reversal.ReversalAccountingEventId, request.Amount));
+
+            await using var disablePosting = new SqlCommand("UPDATE dbo.AccountingEventDefinitions SET IsEnabled=0 WHERE AccountingEventType=36;", connection, transaction);
+            await disablePosting.ExecuteNonQueryAsync();
+            await Assert.ThrowsAsync<SqlException>(() => runtime.FundAsync(connection, transaction,
+                request with { SourceOperationId = failedOperationId, ReferenceNumber = $"FAIL-CAP-{Guid.NewGuid():N}" },
+                "isolated-test", CancellationToken.None));
+        }
+        finally
+        {
+            if (transaction.Connection is not null)
+                await transaction.RollbackAsync();
+        }
+
+        await using var verify = new SqlCommand("""
+              SELECT (SELECT COUNT(*) FROM dbo.CapitalFundingTransactions WHERE SourceOperationId IN (@sourceOperationId, @failedOperationId))
+                  + (SELECT COUNT(*) FROM dbo.AccountingEvents WHERE SourceOperationId IN (@sourceOperationId, @reversalOperationId, @failedOperationId))
+                 + (SELECT COUNT(*) FROM dbo.CashAccounts WHERE CashAccountId=@cashAccountId);
+            """, connection);
+        verify.Parameters.AddWithValue("@sourceOperationId", sourceOperationId);
+        verify.Parameters.AddWithValue("@reversalOperationId", reversalOperationId);
+           verify.Parameters.AddWithValue("@failedOperationId", failedOperationId);
+        verify.Parameters.AddWithValue("@cashAccountId", cashAccountId);
+        Assert.Equal(0, Convert.ToInt32(await verify.ExecuteScalarAsync()));
+    }
+
     [Fact]
     public async Task CapitalFunding_FundsOnce_BalancesAndReversesOfficially()
     {

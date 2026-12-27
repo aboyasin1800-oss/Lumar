@@ -749,17 +749,18 @@ void main() {
             .allMatches(page)
             .map((match) => match[0]);
 
-    for (final (field, value) in [
-      ('trackingCode', 'TRK-4232'),
-      ('barcode', 'PRINT-4231'),
-    ]) {
-      final changedPage = (await pages([
-        {...catalogCard, field: value},
-      ], false))
-          .single;
-      expect(rectangles(changedPage), isNot(rectangles(catalogPage)),
-          reason: '$field must change the drawn code, not just text.');
-    }
+    final changedTrackingPage = (await pages([
+      {...catalogCard, 'trackingCode': 'TRK-4232'},
+    ], false))
+        .single;
+    expect(rectangles(changedTrackingPage), isNot(rectangles(catalogPage)),
+        reason: 'Tracking code must change the drawn QR code.');
+    final changedBarcodePage = (await pages([
+      {...catalogCard, 'barcode': 'PRINT-4231'},
+    ], false))
+        .single;
+    expect(rectangles(changedBarcodePage), rectangles(catalogPage),
+        reason: 'The card QR code uses trackingCode, not barcode.');
     for (final (field, value) in [
       ('fabricCode', 'FA0002-ALT'),
       ('fabricType', 'قماش كتان'),

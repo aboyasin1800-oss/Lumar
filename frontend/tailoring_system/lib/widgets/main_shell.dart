@@ -293,7 +293,9 @@ class _WorkspaceHeaderState extends State<_WorkspaceHeader>
                           color: unlocked ? Colors.green : null),
                       label: Text(unlocked
                           ? (key.manualOnly
-                              ? 'مفتوحة حتى الإغلاق اليدوي'
+                              ? (key.expiresAtUtc == null
+                                  ? 'مفتوحة حتى الإغلاق اليدوي'
+                                  : 'المناطق مفتوحة مؤقتًا')
                               : 'المناطق مفتوحة')
                           : 'المناطق الحساسة مقفلة'),
                     ),

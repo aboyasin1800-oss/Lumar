@@ -863,7 +863,9 @@ class _BulkFabricEntryScreenState extends State<BulkFabricEntryScreen> {
     }
 
     try {
-      _validateUniqueInputs();
+      if (_mode != _FabricEntryMode.newFabric) {
+        _validateUniqueInputs();
+      }
     } catch (error) {
       _showMessage(error.toString().replaceFirst('Exception: ', '').replaceFirst('StateError: ', ''));
       return;
@@ -878,7 +880,7 @@ class _BulkFabricEntryScreenState extends State<BulkFabricEntryScreen> {
       final price = double.tryParse(roll.yardPriceController.text.trim().replaceAll(',', '.')) ?? 0;
       final color = roll.fabricColorController.text.trim();
 
-      if (code.isEmpty) {
+      if (_mode != _FabricEntryMode.newFabric && code.isEmpty) {
         _showMessage('الرجاء إدخال كود القماش للرول رقم ${i + 1}.');
         return;
       }
@@ -971,6 +973,18 @@ class _BulkFabricEntryScreenState extends State<BulkFabricEntryScreen> {
       if (response.statusCode >= 200 && response.statusCode < 300) {
         if (!mounted) return;
         if (isPendingStorage) {
+          String? firstItemCode;
+          if (_mode == _FabricEntryMode.newFabric) {
+            try {
+              final result = jsonDecode(response.body);
+              if (result is Map<String, dynamic> && result['itemCode'] is String) {
+                final itemCode = (result['itemCode'] as String).trim();
+                if (itemCode.isNotEmpty) firstItemCode = itemCode;
+              }
+            } on FormatException {
+              firstItemCode = null;
+            }
+          }
           final printLabels = await showDialog<bool>(
             context: context,
             barrierDismissible: false,
@@ -983,7 +997,9 @@ class _BulkFabricEntryScreenState extends State<BulkFabricEntryScreen> {
               },
               child: AlertDialog(
               title: const Text('تم تخزين الرولات بنجاح'),
-              content: const Text('تم تخزين الرولات بنجاح وأصبحت ملصقاتها جاهزة للطباعة.'),
+                content: Text(firstItemCode == null
+                  ? 'تم تخزين الرولات بنجاح وأصبحت ملصقاتها جاهزة للطباعة.'
+                  : 'تم تخزين الرولات بنجاح وأصبحت ملصقاتها جاهزة للطباعة.\nكود الرول الأول: $firstItemCode'),
               actions: [
                 TextButton(
                   onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -1215,7 +1231,7 @@ class _BulkFabricEntryScreenState extends State<BulkFabricEntryScreen> {
                 SizedBox(
                   width: 220,
                   child: TextFormField(
-                    controller: _catalogNumberController,
+                    initialValue: 'يُحدد عند الحفظ',
                     readOnly: true,
                     decoration: _inputDecoration(theme, 'رقم الكتالوج التلقائي'),
                   ),
@@ -1563,7 +1579,9 @@ class _BulkFabricEntryScreenState extends State<BulkFabricEntryScreen> {
                           SizedBox(
                             width: rowWidth,
                             child: TextFormField(
-                              controller: roll.fabricCodeController,
+                              key: ValueKey('fabric-code-$index-${_mode.name}'),
+                              controller: _mode == _FabricEntryMode.newFabric ? null : roll.fabricCodeController,
+                              initialValue: _mode == _FabricEntryMode.newFabric ? 'يُحدد عند الحفظ' : null,
                               readOnly: true,
                               canRequestFocus: false,
                               decoration: _inputDecoration(theme, 'كود القماش').copyWith(
@@ -1575,7 +1593,9 @@ class _BulkFabricEntryScreenState extends State<BulkFabricEntryScreen> {
                           SizedBox(
                             width: rowWidth,
                             child: TextFormField(
-                              controller: roll.catalogNumberController,
+                              key: ValueKey('fabric-catalog-$index-${_mode.name}'),
+                              controller: _mode == _FabricEntryMode.newFabric ? null : roll.catalogNumberController,
+                              initialValue: _mode == _FabricEntryMode.newFabric ? 'يُحدد عند الحفظ' : null,
                               readOnly: true,
                               canRequestFocus: false,
                               decoration: _inputDecoration(theme, 'رقم الكتالوج').copyWith(

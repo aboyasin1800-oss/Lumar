@@ -43,12 +43,12 @@ WorkspaceController _controller(_MemoryPreferences preferences) =>
 
 void main() {
   test('protected key manual mode stays unlocked across dashboard navigation',
-      () {
+      () async {
     final controller = _controller(_MemoryPreferences());
     final key = controller.protectedAreasKey;
     key.manualOnly = true;
 
-    key.unlock();
+    await key.unlock();
     expect(key.unlocked, isTrue);
     expect(key.expiresAtUtc, isNull);
 
@@ -57,13 +57,13 @@ void main() {
   });
 
   test('protected key timed mode keeps one expiry across dashboard navigation',
-      () {
+      () async {
     final controller = _controller(_MemoryPreferences());
     final key = controller.protectedAreasKey;
     key.manualOnly = false;
     key.durationMinutes = 30;
 
-    key.unlock();
+    await key.unlock();
     final expiry = key.expiresAtUtc;
     expect(key.unlocked, isTrue);
     expect(expiry, isNotNull);

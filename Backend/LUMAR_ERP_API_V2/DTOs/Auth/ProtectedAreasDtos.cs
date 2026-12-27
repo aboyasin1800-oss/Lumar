@@ -4,5 +4,5 @@ public sealed record ProtectedAreasStatusDto(bool PasswordConfigured, string Dur
 public sealed record ProtectedAreasVerifyDto(string Password);
 public sealed record ProtectedAreasPasswordSetupDto(string Password, string ConfirmPassword);
 public sealed record ProtectedAreasDurationDto(bool ManualOnly, int DurationMinutes);
-public sealed record ProtectedAreasVerificationResultDto(bool Verified);
+public sealed record ProtectedAreasVerificationResultDto(bool Verified, string? GrantToken = null, DateTimeOffset? ExpiresAtUtc = null);
 public sealed record ProtectedAreasDurationUpdateRequest(bool ManualOnly, int DurationMinutes, string CurrentProtectionPassword);

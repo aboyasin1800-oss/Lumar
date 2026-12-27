@@ -61,6 +61,7 @@ builder.Services.AddDataProtection()
 
 builder.Services.AddSingleton<ReadOnlySqlConnectionFactory>();
 builder.Services.AddSingleton<OperationalSqlConnectionFactory>();
+builder.Services.AddSingleton<ProtectedAreasGrantService>();
 var campaignMediaRoot = Environment.GetEnvironmentVariable("LUMAR_CAMPAIGN_MEDIA_ROOT")
     ?? (builder.Environment.IsProduction()
         ? builder.Configuration["CampaignMedia:RootPath"] ?? "/var/lib/lumar/backend/campaign-media"

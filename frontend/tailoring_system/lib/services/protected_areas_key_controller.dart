@@ -84,14 +84,24 @@ class ProtectedAreasKeyController extends ChangeNotifier {
                               confirmPassword: confirmController.text,
                             );
                             if (!dialogContext.mounted) return;
-                            if (ok) {
+                            if (ok &&
+                                await auth.verifyProtectedAreasPassword(
+                                    passwordController.text)) {
+                              if (!dialogContext.mounted) return;
                               passwordConfigured = true;
                               Navigator.of(dialogContext).pop(true);
                             } else {
+                              if (!dialogContext.mounted) return;
+                              if (ok) {
+                                passwordConfigured = true;
+                                Navigator.of(dialogContext).pop(false);
+                                return;
+                              }
                               setState(() => busy = false);
                               ScaffoldMessenger.of(dialogContext).showSnackBar(
                                 const SnackBar(
-                                    content: Text('تعذر التهيئة. تحقق من بيانات المدير وكلمة الحماية.')),
+                                    content: Text(
+                                        'تعذر التهيئة. تحقق من بيانات المدير وكلمة الحماية.')),
                               );
                             }
                           },
@@ -132,10 +142,19 @@ class ProtectedAreasKeyController extends ChangeNotifier {
                         confirmPassword: confirmController.text,
                       );
                       if (!dialogContext.mounted) return;
-                      if (ok) {
+                      if (ok &&
+                          await auth.verifyProtectedAreasPassword(
+                              passwordController.text)) {
+                        if (!dialogContext.mounted) return;
                         passwordConfigured = true;
                         Navigator.of(dialogContext).pop(true);
                       } else {
+                        if (!dialogContext.mounted) return;
+                        if (ok) {
+                          passwordConfigured = true;
+                          Navigator.of(dialogContext).pop(false);
+                          return;
+                        }
                         setState(() => busy = false);
                         ScaffoldMessenger.of(dialogContext).showSnackBar(
                             const SnackBar(
@@ -161,9 +180,11 @@ class ProtectedAreasKeyController extends ChangeNotifier {
     });
 
     if (result == true) {
-      unlock();
-      return true;
+      if (auth.protectedAreasGrant == null) return false;
+      await unlock(requireGrant: true);
+      return unlocked;
     }
+    if (passwordConfigured) notifyListeners();
     return false;
   }
 
@@ -186,16 +207,18 @@ class ProtectedAreasKeyController extends ChangeNotifier {
                 : (_) async {
                     if (passwordController.text.isEmpty) return;
                     setState(() => busy = true);
-                    final verified = await auth.verifyProtectedAreasPassword(
-                        passwordController.text);
+                    final verified = await auth
+                        .verifyProtectedAreasPassword(passwordController.text);
                     if (!dialogContext.mounted) return;
                     if (verified) {
                       Navigator.of(dialogContext).pop(true);
                     } else {
                       setState(() => busy = false);
                       ScaffoldMessenger.of(dialogContext).showSnackBar(
-                        const SnackBar(
-                            content: Text('كلمة مرور الحماية غير صحيحة.')),
+                        SnackBar(
+                          content: Text(auth.protectedAreasVerificationError ??
+                              'تعذر التحقق من حماية المناطق.'),
+                        ),
                       );
                     }
                   },
@@ -226,8 +249,10 @@ class ProtectedAreasKeyController extends ChangeNotifier {
                       } else {
                         setState(() => busy = false);
                         ScaffoldMessenger.of(dialogContext).showSnackBar(
-                          const SnackBar(
-                              content: Text('كلمة مرور الحماية غير صحيحة.')),
+                          SnackBar(
+                            content: Text(auth.protectedAreasVerificationError ??
+                                'تعذر التحقق من حماية المناطق.'),
+                          ),
                         );
                       }
                     },
@@ -248,17 +273,32 @@ class ProtectedAreasKeyController extends ChangeNotifier {
     });
 
     if (result == true) {
-      unlock();
-      return true;
+      if (auth.protectedAreasGrant == null) return false;
+      await unlock(requireGrant: true);
+      return unlocked;
     }
     return false;
   }
 
-  Future<void> unlock() async {
+  Future<void> unlock({bool requireGrant = false}) async {
     await loadStatus();
+    if (_disposed || (requireGrant && auth.protectedAreasGrant == null)) return;
     state = ProtectedAreasKeyState.unlocked;
     _timer?.cancel();
-    if (manualOnly) {
+    final grantExpiry = auth.protectedAreasGrantExpiresAtUtc;
+    if (grantExpiry != null) {
+      final localExpiry =
+          DateTime.now().toUtc().add(Duration(minutes: durationMinutes));
+      expiresAtUtc = manualOnly || grantExpiry.isBefore(localExpiry)
+          ? grantExpiry
+          : localExpiry;
+      final remaining = expiresAtUtc!.difference(DateTime.now().toUtc());
+      if (remaining <= Duration.zero) {
+        close();
+        return;
+      }
+      _timer = Timer(remaining, close);
+    } else if (manualOnly) {
       expiresAtUtc = null;
     } else {
       expiresAtUtc = DateTime.now().add(Duration(minutes: durationMinutes));
@@ -268,6 +308,7 @@ class ProtectedAreasKeyController extends ChangeNotifier {
   }
 
   void close() {
+    auth.clearProtectedAreasGrant();
     _timer?.cancel();
     _timer = null;
     expiresAtUtc = null;

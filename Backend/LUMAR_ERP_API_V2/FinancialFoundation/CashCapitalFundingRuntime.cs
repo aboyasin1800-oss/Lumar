@@ -14,7 +14,6 @@ public sealed class CashCapitalFundingRuntime
         CancellationToken cancellationToken)
     {
         ValidateFundRequest(request);
-        await EnsureDevelopmentDatabaseAsync(connection, transaction, cancellationToken);
 
         var existing = await FindFundingAsync(connection, transaction, request.SourceOperationId, cancellationToken);
         if (existing is not null)
@@ -86,8 +85,6 @@ public sealed class CashCapitalFundingRuntime
     {
         if (request.CapitalFundingTransactionId <= 0 || request.SourceOperationId == Guid.Empty || string.IsNullOrWhiteSpace(request.Reason))
             throw new ArgumentException("بيانات عكس تمويل الصندوق غير مكتملة.");
-
-        await EnsureDevelopmentDatabaseAsync(connection, transaction, cancellationToken);
 
         await using var read = new SqlCommand("""
             SELECT CapitalFundingTransactionId, CashAccountId, Amount, FundingDate, ReferenceNumber,
@@ -175,14 +172,6 @@ public sealed class CashCapitalFundingRuntime
             throw new ArgumentException("مرجع تمويل الصندوق مطلوب.");
         if (request.SourceOperationId == Guid.Empty)
             throw new ArgumentException("معرف المصدر التشغيلي مطلوب.");
-    }
-
-    private static async Task EnsureDevelopmentDatabaseAsync(SqlConnection connection, SqlTransaction transaction, CancellationToken cancellationToken)
-    {
-        await using var command = new SqlCommand("SELECT DB_NAME();", connection, transaction);
-        var databaseName = Convert.ToString(await command.ExecuteScalarAsync(cancellationToken));
-        if (!string.Equals(databaseName, "LUMAR_ERP_ES_VALIDATION_R3", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("CASH_CAPITAL_FUNDING_REQUIRES_APPROVED_DEVELOPMENT_DATABASE");
     }
 
     private static async Task ValidateCashAccountAsync(SqlConnection connection, SqlTransaction transaction, int cashAccountId, CancellationToken cancellationToken)

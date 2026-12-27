@@ -330,7 +330,9 @@ public sealed partial class InventoryRepository(ReadOnlySqlConnectionFactory con
                    CAST(NULL AS decimal(18,2)) AS PricePerYard,
                    CAST(NULL AS decimal(18,2)) AS PricePerInch,
                    CAST(NULL AS decimal(10,2)) AS UsedQuantity,
-                   CAST(NULL AS decimal(10,2)) AS AvailableQuantity
+                         CAST(NULL AS decimal(10,2)) AS AvailableQuantity,
+                         CAST(NULL AS int) AS SupplierId,
+                         CAST(NULL AS nvarchar(200)) AS SupplierName
                 FROM dbo.Fabrics";
 
             private const string LegacyInventoryFabricSelect = @"
@@ -351,7 +353,9 @@ public sealed partial class InventoryRepository(ReadOnlySqlConnectionFactory con
                    PricePerYard,
                    PricePerInch,
                    UsedQuantity,
-                   AvailableQuantity
+                         AvailableQuantity,
+                         CAST(NULL AS int) AS SupplierId,
+                         CAST(NULL AS nvarchar(200)) AS SupplierName
                 FROM dbo.Fabrics_Inventory";
 
             private const string FoundationFabricSelect = @"
@@ -372,8 +376,21 @@ public sealed partial class InventoryRepository(ReadOnlySqlConnectionFactory con
                    YardPrice AS PricePerYard,
                    CASE WHEN YardPrice IS NOT NULL THEN YardPrice / 36 ELSE NULL END AS PricePerInch,
                    0 AS UsedQuantity,
-                   AvailableQuantity
+                     AvailableQuantity,
+                     supplier.SupplierId,
+                     supplier.SupplierName
             FROM dbo.InventoryItems i
+                 OUTER APPLY (
+                  SELECT CASE WHEN COUNT(DISTINCT s.SupplierId) = 1 THEN MIN(s.SupplierId) END AS SupplierId,
+                      CASE WHEN COUNT(DISTINCT s.SupplierId) = 1 THEN MIN(s.SupplierName) END AS SupplierName
+                  FROM dbo.FabricRolls fr
+                  INNER JOIN dbo.InventoryReceiptLines l ON l.FabricRollId = fr.FabricRollId AND l.InventoryItemId = fr.InventoryItemId
+                  INNER JOIN dbo.InventoryReceiptPostings rp ON rp.InventoryReceiptPostingId = l.InventoryReceiptPostingId
+                  INNER JOIN dbo.GoodsReceiptItems gri ON gri.GoodsReceiptItemId = rp.GoodsReceiptItemId
+                  INNER JOIN dbo.GoodsReceipts gr ON gr.GoodsReceiptId = gri.GoodsReceiptId
+                  INNER JOIN dbo.Suppliers s ON s.SupplierId = gr.SupplierId
+                  WHERE fr.InventoryItemId = i.InventoryItemID
+                 ) supplier
             WHERE EXISTS (
                 SELECT 1
                 FROM dbo.InventoryItemFoundation f
@@ -436,7 +453,8 @@ public sealed partial class InventoryRepository(ReadOnlySqlConnectionFactory con
         reader.NullableInt32("InventoryFabricCode"), reader.NullableString("InventoryFabricName"), reader.NullableString("Unit"),
         reader.NullableString("Color"), reader.NullableString("CatalogNumber"), reader.NullableDecimal("QuantityYard"),
         reader.NullableDecimal("QuantityInch"), reader.NullableDecimal("TotalRollCost"), reader.NullableDecimal("PricePerYard"),
-        reader.NullableDecimal("PricePerInch"), reader.NullableDecimal("UsedQuantity"), reader.NullableDecimal("AvailableQuantity"));
+        reader.NullableDecimal("PricePerInch"), reader.NullableDecimal("UsedQuantity"), reader.NullableDecimal("AvailableQuantity"),
+        reader.NullableInt32("SupplierId"), reader.NullableString("SupplierName"));
 
     public async Task<IReadOnlyList<FabricRollLabelDto>> GetFabricRollLabelsAsync(int? goodsReceiptItemId, string? catalogNumber, string? fabricCode, CancellationToken ct)
     {
@@ -2101,9 +2119,7 @@ public sealed partial class InventoryRepository(ReadOnlySqlConnectionFactory con
                 }
 
                 var generatedFabricCode = await SystemCodeGenerator.GetNextAllocatedFabricCodeAsync(connection, transaction, ct);
-                var effectiveRollCode = !string.IsNullOrWhiteSpace(requestedRollCode) && IsOfficialFabricCode(requestedRollCode)
-                    ? requestedRollCode
-                    : generatedFabricCode;
+                var effectiveRollCode = generatedFabricCode;
                 var effectiveCatalogNumber = batchCatalogNumber;
 
                 var existingItem = await ReadFoundationItemAsync(connection, transaction, generatedFabricCode, ct);
@@ -3338,7 +3354,7 @@ public sealed partial class InventoryRepository(ReadOnlySqlConnectionFactory con
 
         const string sql = @"
             SELECT TOP (1) rp.InventoryReceiptPostingId, rp.SourceOperationId, rp.InventoryClassId, rp.GoodsReceiptItemId, l.UnitId,
-                   l.InventoryItemId, i.ItemCode, l.ReceivedQuantity, rp.OperationalAmount, rp.PostingAmount,
+                   l.InventoryItemId, i.ItemCode, (SELECT SUM(batchLine.ReceivedQuantity) FROM dbo.InventoryReceiptLines batchLine WHERE batchLine.InventoryReceiptPostingId = rp.InventoryReceiptPostingId), rp.OperationalAmount, rp.PostingAmount,
                    l.InventoryTransactionId, rp.AccountingEventId, rp.OpposingLedgerAccountId
             FROM dbo.InventoryReceiptPostings rp WITH (UPDLOCK, HOLDLOCK)
             INNER JOIN dbo.InventoryReceiptLines l ON l.InventoryReceiptPostingId = rp.InventoryReceiptPostingId

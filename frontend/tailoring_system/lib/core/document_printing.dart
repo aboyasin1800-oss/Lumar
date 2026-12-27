@@ -442,7 +442,7 @@ class DocumentPrintSupport {
         );
       }
       return font;
-    });
+    }).whenComplete(() => _arabicFontFuture = null);
     _arabicFontFuture = future;
     return future;
   }

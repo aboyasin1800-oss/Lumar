@@ -2,14 +2,60 @@ using LUMAR_ERP_API_V2.Authorization;
 using LUMAR_ERP_API_V2.Controllers;
 using LUMAR_ERP_API_V2.DTOs.Auth;
 using LUMAR_ERP_API_V2.Services;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
+using System.Text.Json;
 using Xunit;
 
 namespace LUMAR_ERP_API_V2.Tests;
 
 public sealed class AdministrativePasswordVerificationTests
 {
+    [Fact]
+    public async Task ProtectedAreas_VerifiedPasswordIssuesSessionBoundGrantAndLogoutRevokesIt()
+    {
+        var user = new CurrentUserDto(7, "employee", "Employee", "Employee", true, null);
+        var grants = new ProtectedAreasGrantService();
+        var controller = new AuthController(new AdministrativePasswordVerificationAuthService(true, user), NullLogger<AuthController>.Instance, null, grants)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+        controller.Request.Headers.Authorization = "Bearer session";
+
+        var result = await controller.VerifyProtectedAreasPassword(new ProtectedAreasVerifyDto("test-password"), CancellationToken.None);
+        var dto = Assert.IsType<ProtectedAreasVerificationResultDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
+        Assert.True(dto.Verified);
+        Assert.NotNull(dto.GrantToken);
+        Assert.True(dto.ExpiresAtUtc > DateTimeOffset.UtcNow);
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(dto, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        Assert.True(json.RootElement.GetProperty("verified").GetBoolean());
+        Assert.Equal(dto.GrantToken, json.RootElement.GetProperty("grantToken").GetString());
+        Assert.True(json.RootElement.GetProperty("expiresAtUtc").GetDateTimeOffset() > DateTimeOffset.UtcNow);
+        Assert.Equal("no-store", controller.Response.Headers.CacheControl);
+        Assert.True(grants.IsValid(7, "session", dto.GrantToken));
+        Assert.False(grants.IsValid(8, "session", dto.GrantToken));
+        Assert.False(grants.IsValid(7, "other-session", dto.GrantToken));
+        Assert.IsType<NoContentResult>(await controller.Logout(CancellationToken.None));
+        Assert.False(grants.IsValid(7, "session", dto.GrantToken));
+    }
+
+    [Fact]
+    public async Task ProtectedAreas_WrongPasswordReturnsNoGrant_AndMissingSessionIsUnauthorized()
+    {
+        var user = new CurrentUserDto(7, "employee", "Employee", "Employee", true, null);
+        var controller = new AuthController(new AdministrativePasswordVerificationAuthService(false, user), NullLogger<AuthController>.Instance, null, new ProtectedAreasGrantService())
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+        Assert.IsType<UnauthorizedObjectResult>((await controller.VerifyProtectedAreasPassword(new ProtectedAreasVerifyDto("test-password"), CancellationToken.None)).Result);
+        controller.Request.Headers.Authorization = "Bearer session";
+        var response = await controller.VerifyProtectedAreasPassword(new ProtectedAreasVerifyDto("test-password"), CancellationToken.None);
+        var dto = Assert.IsType<ProtectedAreasVerificationResultDto>(Assert.IsType<OkObjectResult>(response.Result).Value);
+        Assert.False(dto.Verified);
+        Assert.Null(dto.GrantToken);
+    }
+
     [Fact]
     public async Task WithoutBearerSession_IsRejected()
     {
@@ -79,7 +125,7 @@ public sealed class AdministrativePasswordVerificationTests
             => Task.FromResult<CurrentUserDto?>(user);
     }
 
-    private sealed class AdministrativePasswordVerificationAuthService(bool verified = false) : IAuthService
+    private sealed class AdministrativePasswordVerificationAuthService(bool verified = false, CurrentUserDto? bearerUser = null) : IAuthService
     {
         public Task<bool> VerifyAdministrativePasswordAsync(string username, string password, CancellationToken ct)
             => Task.FromResult(verified);
@@ -98,8 +144,8 @@ public sealed class AdministrativePasswordVerificationTests
         public Task<SupplierProvisioningResult?> ProvisionOfficialSupplierAccountAsync(SupplierProvisioningRequest request, CancellationToken ct) => Task.FromResult<SupplierProvisioningResult?>(null);
         public Task<bool> CompleteEmployeePasswordSetupAsync(string setupToken, string newPassword, string confirmPassword, CancellationToken ct) => Task.FromResult(false);
         public Task<bool> CompleteSupplierPasswordSetupAsync(string setupToken, string newPassword, string confirmPassword, CancellationToken ct) => Task.FromResult(false);
-        public Task<CurrentUserDto?> GetCurrentUserAsync(string token, CancellationToken ct) => Task.FromResult<CurrentUserDto?>(null);
-        public Task<bool> LogoutAsync(string token, CancellationToken ct) => Task.FromResult(false);
+        public Task<CurrentUserDto?> GetCurrentUserAsync(string token, CancellationToken ct) => Task.FromResult(bearerUser);
+        public Task<bool> LogoutAsync(string token, CancellationToken ct) => Task.FromResult(bearerUser is not null);
         public Task<SessionDto?> ChangeUsernameAsync(string token, ChangeUsernameDto request, CancellationToken ct) => Task.FromResult<SessionDto?>(null);
         public Task<bool> ChangePasswordAsync(string token, ChangePasswordDto request, CancellationToken ct) => Task.FromResult(false);
         public Task<LUMAR_ERP_API_V2.DTOs.Auth.RecoveryStartResultDto> BeginAdministrativeRecoveryAsync(string adminToken, string username, CancellationToken ct) => throw new NotSupportedException();

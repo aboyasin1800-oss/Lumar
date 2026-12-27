@@ -444,13 +444,13 @@ class TailoringOrderDocumentsPrinting {
       [baseName],
       fallbackTitle: title,
     );
-    await Printing.layoutPdf(
+    final printed = await Printing.layoutPdf(
       name: suggestedName,
       onLayout: (_) => bytes,
     );
     debugPrint(
       '[PrintTiming] LAYOUTPDF_RETURN_MS=${stopwatch.elapsedMilliseconds}',
     );
-    return true;
+    return printed;
   }
 }

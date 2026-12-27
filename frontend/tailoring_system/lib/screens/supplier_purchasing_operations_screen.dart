@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -608,9 +607,9 @@ class _SupplierPurchasingOperationsScreenState
   Widget _invoicesView() => Column(
         children: [
           _ActionBar(
-                label: 'فاتورة مورد جديدة',
-                icon: Icons.add,
-                onPressed: _busy ? null : _createInvoice),
+              label: 'فاتورة مورد جديدة',
+              icon: Icons.add,
+              onPressed: _busy ? null : _createInvoice),
           Expanded(
             child: _listOrEmpty(
               _invoices,
@@ -640,9 +639,9 @@ class _SupplierPurchasingOperationsScreenState
   Widget _paymentsView() => Column(
         children: [
           _ActionBar(
-                label: 'دفعة مورد جديدة',
-                icon: Icons.add,
-                onPressed: _busy ? null : _createPayment),
+              label: 'دفعة مورد جديدة',
+              icon: Icons.add,
+              onPressed: _busy ? null : _createPayment),
           Expanded(
             child: _listOrEmpty(
               _payments,
@@ -677,9 +676,9 @@ class _SupplierPurchasingOperationsScreenState
   Widget _receiptsView() => Column(
         children: [
           _ActionBar(
-                label: 'استلام بضاعة جديد',
-                icon: Icons.add,
-                onPressed: _busy ? null : _createReceipt),
+              label: 'استلام بضاعة جديد',
+              icon: Icons.add,
+              onPressed: _busy ? null : _createReceipt),
           Expanded(
             child: _listOrEmpty(
               _receipts,
@@ -1832,10 +1831,12 @@ class _SupplierPurchasingOperationsScreenState
     List<SupplierPurchasingInvoiceLine> invoiceLines = const [];
     final initialReceiptDate = DateTime.now();
     DateTime receiptDate = initialReceiptDate;
+    ModalRoute<bool>? receiptRoute;
     final save = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) {
+        receiptRoute = ModalRoute.of<bool>(dialogContext);
         bool receiptHasUnsavedData() {
           if (supplier != null ||
               order != null ||
@@ -1869,7 +1870,9 @@ class _SupplierPurchasingOperationsScreenState
           }
 
           final shouldDiscard = await _confirmUnsavedDialog(dialogContext);
-          if (shouldDiscard && Navigator.of(dialogContext).mounted) {
+          if (shouldDiscard &&
+              dialogContext.mounted &&
+              receiptRoute?.isCurrent == true) {
             Navigator.of(dialogContext).pop(false);
           }
         }
@@ -1988,7 +1991,10 @@ class _SupplierPurchasingOperationsScreenState
                               });
                               final loaded =
                                   await _repository.getInvoiceLines(value.id);
-                              if (!dialogContext.mounted) return;
+                              if (!dialogContext.mounted ||
+                                  receiptRoute?.isCurrent != true) {
+                                return;
+                              }
                               setDialogState(() {
                                 invoiceLines = loaded
                                     .where((line) => line.status == 'Posted')
@@ -2051,7 +2057,9 @@ class _SupplierPurchasingOperationsScreenState
                           _field(number, 'رقم الاستلام', required: true),
                           _dateRow('تاريخ الاستلام', receiptDate, () async {
                             final value = await _pickDate(receiptDate);
-                            if (value != null) {
+                            if (value != null &&
+                                dialogContext.mounted &&
+                                receiptRoute?.isCurrent == true) {
                               setDialogState(() => receiptDate = value);
                             }
                           }),
@@ -2109,7 +2117,9 @@ class _SupplierPurchasingOperationsScreenState
                       }
                       final shouldDiscard =
                           await _confirmUnsavedDialog(dialogContext);
-                      if (shouldDiscard) {
+                      if (shouldDiscard &&
+                          dialogContext.mounted &&
+                          receiptRoute?.isCurrent == true) {
                         Navigator.of(dialogContext).pop(false);
                       }
                     },
@@ -2144,71 +2154,78 @@ class _SupplierPurchasingOperationsScreenState
         );
       },
     );
-    if (save == true && supplier != null) {
-      final duplicate = _receipts.any((item) =>
-          item.number.trim().toLowerCase() == number.text.trim().toLowerCase());
-      if (duplicate) {
-        _showMessage('يوجد استلام بالرقم نفسه.');
-      } else {
-        final draftLines = lines
-            .where((line) => line.description.text.trim().isNotEmpty)
-            .toList();
-        if (draftLines.isEmpty) {
-          _showMessage('لا توجد بنود صالحة لإرسالها في الاستلام.');
-          return;
+    try {
+      if (mounted && save == true && supplier != null) {
+        final duplicate = _receipts.any((item) =>
+            item.number.trim().toLowerCase() ==
+            number.text.trim().toLowerCase());
+        if (duplicate) {
+          _showMessage('يوجد استلام بالرقم نفسه.');
+        } else {
+          final draftLines = lines
+              .where((line) => line.description.text.trim().isNotEmpty)
+              .toList();
+          if (draftLines.isEmpty) {
+            _showMessage('لا توجد بنود صالحة لإرسالها في الاستلام.');
+            return;
+          }
+          await _run(
+              () => _repository.createReceipt(
+                  supplierId: supplier!.id,
+                  purchaseOrderId: order?.id,
+                  warehouseId: null,
+                  receiptNumber: number.text.trim(),
+                  receiptDate: receiptDate,
+                  notes: _nullable(notes.text),
+                  items: draftLines
+                      .map((line) => {
+                            'inventoryItemId': null,
+                            'itemDescription': line.description.text.trim(),
+                            'itemType': line.itemType ??
+                                (line.invoiceLine?.itemType ??
+                                    'ImportedProduct'),
+                            'productType':
+                                line.productType.text.trim().isNotEmpty
+                                    ? line.productType.text.trim()
+                                    : line.invoiceLine?.productType,
+                            'unitCode': line.unitCode.text.trim().isNotEmpty
+                                ? line.unitCode.text.trim()
+                                : (line.invoiceLine?.unitCode ??
+                                    _defaultUnitForType(line.itemType ??
+                                        line.invoiceLine?.itemType ??
+                                        'ImportedProduct')),
+                            'quantity': double.parse(line.quantity.text),
+                            'itemCount': double.parse(
+                                line.itemCount.text.trim().isNotEmpty
+                                    ? line.itemCount.text.trim()
+                                    : (line.invoiceLine?.itemCount ??
+                                            line.quantity.text)
+                                        .toString()),
+                            'receivedItemCount': double.parse(
+                                line.itemCount.text.trim().isNotEmpty
+                                    ? line.itemCount.text.trim()
+                                    : (line.invoiceLine?.receivedItemCount ??
+                                            line.invoiceLine?.itemCount ??
+                                            line.quantity.text)
+                                        .toString()),
+                            'unitCost': double.parse(line.cost.text),
+                            'supplierInvoiceLineId': line.invoiceLine?.id,
+                            'rollCount': line.rollCount.text.trim().isEmpty
+                                ? line.invoiceLine?.rollCount
+                                : int.parse(line.rollCount.text.trim()),
+                            'rollCode': _nullable(line.rollCode.text)
+                          })
+                      .toList()),
+              success: 'تم تأكيد الاستلام وتسجيل فروقات المقارنة.');
         }
-        await _run(
-            () => _repository.createReceipt(
-                supplierId: supplier!.id,
-                purchaseOrderId: order?.id,
-                warehouseId: null,
-                receiptNumber: number.text.trim(),
-                receiptDate: receiptDate,
-                notes: _nullable(notes.text),
-                items: draftLines
-                    .map((line) => {
-                          'inventoryItemId': null,
-                          'itemDescription': line.description.text.trim(),
-                          'itemType': line.itemType ??
-                              (line.invoiceLine?.itemType ?? 'ImportedProduct'),
-                          'productType': line.productType.text.trim().isNotEmpty
-                              ? line.productType.text.trim()
-                              : line.invoiceLine?.productType,
-                          'unitCode': line.unitCode.text.trim().isNotEmpty
-                              ? line.unitCode.text.trim()
-                              : (line.invoiceLine?.unitCode ??
-                                  _defaultUnitForType(line.itemType ??
-                                      line.invoiceLine?.itemType ??
-                                      'ImportedProduct')),
-                          'quantity': double.parse(line.quantity.text),
-                          'itemCount': double.parse(
-                              line.itemCount.text.trim().isNotEmpty
-                                  ? line.itemCount.text.trim()
-                                  : (line.invoiceLine?.itemCount ??
-                                          line.quantity.text)
-                                      .toString()),
-                          'receivedItemCount': double.parse(
-                              line.itemCount.text.trim().isNotEmpty
-                                  ? line.itemCount.text.trim()
-                                  : (line.invoiceLine?.receivedItemCount ??
-                                          line.invoiceLine?.itemCount ??
-                                          line.quantity.text)
-                                      .toString()),
-                          'unitCost': double.parse(line.cost.text),
-                          'supplierInvoiceLineId': line.invoiceLine?.id,
-                          'rollCount': line.rollCount.text.trim().isEmpty
-                              ? line.invoiceLine?.rollCount
-                              : int.parse(line.rollCount.text.trim()),
-                          'rollCode': _nullable(line.rollCode.text)
-                        })
-                    .toList()),
-            success: 'تم تأكيد الاستلام وتسجيل فروقات المقارنة.');
       }
-    }
-    number.dispose();
-    notes.dispose();
-    for (final line in lines) {
-      line.dispose();
+    } finally {
+      await receiptRoute?.completed;
+      number.dispose();
+      notes.dispose();
+      for (final line in lines) {
+        line.dispose();
+      }
     }
   }
 

@@ -38,7 +38,7 @@ class _InventoryScreenState extends State<InventoryScreen>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 4, vsync: this);
+    _tabs = TabController(length: 5, vsync: this);
     _fabricSearchController = TextEditingController();
     _load();
   }
@@ -568,45 +568,6 @@ class _InventoryScreenState extends State<InventoryScreen>
           ],
         ),
         const SizedBox(height: 12),
-        if (_pendingReceipts.isNotEmpty) ...[
-          Card(
-            color: UiPalette.surfaceCard,
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text('تنبيه: بضائع مستلمة ولم تُخزّن بعد', style: TextStyle(fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 8),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 170),
-                    child: ListView.separated(
-                      shrinkWrap: true,
-                      itemCount: _pendingReceipts.length,
-                      separatorBuilder: (_, __) => const Divider(height: 8),
-                      itemBuilder: (context, index) {
-                        final pending = _pendingReceipts[index];
-                        final tab = pending.itemType == 'Fabric' ? 'fabric' : pending.itemType == 'ImportedProduct' ? 'imported' : 'tools';
-                        return ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          title: Text('${pending.itemDescription} • ${pending.remainingQuantity} ${pending.unit}'),
-                          subtitle: Text('المورد: ${pending.supplierName} • الفاتورة: ${pending.receiptNumber}'),
-                          trailing: FilledButton.icon(
-                            onPressed: () => _addToTab(tab, pending),
-                            icon: const Icon(Icons.input_outlined),
-                            label: Text('تخزين ${pending.arabicItemType}'),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-        ],
         Container(
           height: 52,
           decoration: BoxDecoration(
@@ -616,8 +577,8 @@ class _InventoryScreenState extends State<InventoryScreen>
           ),
           child: TabBar(
             controller: _tabs,
-            isScrollable: false,
-            tabAlignment: TabAlignment.fill,
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
             labelColor: UiPalette.textMain,
             unselectedLabelColor: UiPalette.textSoft,
             indicatorColor: const Color.fromARGB(255, 18, 247, 216),
@@ -640,6 +601,7 @@ class _InventoryScreenState extends State<InventoryScreen>
               Tab(text: 'مخزن المنتجات الجاهزة'),
               Tab(text: 'مخزن المنتجات المستوردة'),
               Tab(text: 'مخزن الأدوات المستخدمة'),
+              Tab(text: 'بانتظار التخزين'),
             ],
           ),
         ),
@@ -969,6 +931,50 @@ class _InventoryScreenState extends State<InventoryScreen>
                       ),
                     )
                     .toList(),
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_pendingReceipts.isNotEmpty) ...[
+                    Card(
+                      color: UiPalette.surfaceCard,
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const Text('تنبيه: بضائع مستلمة ولم تُخزّن بعد', style: TextStyle(fontWeight: FontWeight.w800)),
+                            const SizedBox(height: 8),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxHeight: 170),
+                              child: ListView.separated(
+                                shrinkWrap: true,
+                                itemCount: _pendingReceipts.length,
+                                separatorBuilder: (_, __) => const Divider(height: 8),
+                                itemBuilder: (context, index) {
+                                  final pending = _pendingReceipts[index];
+                                  final tab = pending.itemType == 'Fabric' ? 'fabric' : pending.itemType == 'ImportedProduct' ? 'imported' : 'tools';
+                                  return ListTile(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    title: Text('${pending.itemDescription} • ${pending.remainingQuantity} ${pending.unit}'),
+                                    subtitle: Text('المورد: ${pending.supplierName} • الفاتورة: ${pending.receiptNumber}'),
+                                    trailing: FilledButton.icon(
+                                      onPressed: () => _addToTab(tab, pending),
+                                      icon: const Icon(Icons.input_outlined),
+                                      label: Text('تخزين ${pending.arabicItemType}'),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                ],
               ),
             ],
           ),

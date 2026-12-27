@@ -333,7 +333,9 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
   List<_BulkPrintPage> _pendingBackendConfirmation = const [];
   List<_BulkPrintPage> _remainingToPrint = const [];
   String? _pendingBulkBatchId;
+  String? _pendingBulkStatus;
   String? _pendingBulkRestoreError;
+  bool _pendingBulkRestoreComplete = false;
   Map<int, String> _pendingBulkReconcileStatus = const {};
   final Map<String, List<_PrintHistoryRecord>> _printHistoryCache = {};
   final Map<String, Future<String?>> _orderCreationDateCache = {};
@@ -458,6 +460,7 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
       setState(() {
         _pendingBulkPages = pages;
         _pendingBulkBatchId = (storedPayload['batchId'] ?? '').toString();
+        _pendingBulkStatus = (storedPayload['status'] ?? 'awaitingConfirmation').toString();
         _pendingBackendConfirmation = pending;
         _remainingToPrint = remaining;
         _pendingBulkRestoreError = null;
@@ -467,6 +470,8 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
       if (!mounted) return;
       setState(() => _pendingBulkRestoreError =
           'تعذر الوصول إلى دفعة الطباعة المحفوظة: $error');
+    } finally {
+      if (mounted) setState(() => _pendingBulkRestoreComplete = true);
     }
   }
 
@@ -518,7 +523,9 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
         final classification = (item['classification'] ?? '').toString();
         final belongs = item['belongsToBatch'] == true;
         reconcileStatus[id] = classification;
-        if (classification == 'Completed') completedIds.add(id);
+        if (classification == 'Completed' && belongs) {
+          completedIds.add(id);
+        }
         if (classification == 'WrongBatch' ||
             classification == 'NotFound' ||
             !belongs) conflict = true;
@@ -526,13 +533,21 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
 
       _pendingBulkReconcileStatus = reconcileStatus;
       final remaining = _pendingBulkPages
-          .where((page) => !completedIds.contains(page.printHistoryId))
+          .where((page) =>
+            !completedIds.contains(page.printHistoryId) &&
+            !(_pendingBulkStatus == 'cancelPending' &&
+                  reconcileStatus[page.printHistoryId] == 'Failed' &&
+                  !conflict))
           .toList();
       if (remaining.isEmpty) {
         await _clearPendingBulk();
       } else {
         await _persistPendingBulk(batchId, remaining,
-            status: conflict ? 'syncConflict' : 'awaitingConfirmation');
+          status: conflict ? 'syncConflict' : (_pendingBulkStatus ?? 'awaitingConfirmation'),
+          pendingBackendConfirmation: _pendingBackendConfirmation
+            .where((page) => remaining.any((item) => item.printHistoryId == page.printHistoryId)).toList(),
+          remainingToPrint: _remainingToPrint
+            .where((page) => remaining.any((item) => item.printHistoryId == page.printHistoryId)).toList());
         if (mounted && conflict) {
           setState(() => _pendingBulkRestoreError =
               'توجد سجلات تحتاج مراجعة؛ لم تُحذف الدفعة ولا تم اعتمادها تلقائيًا.');
@@ -569,6 +584,16 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
           pending.map((page) => page.toJson()).toList(),
       'remainingToPrint': remaining.map((page) => page.toJson()).toList(),
     });
+    if (mounted) {
+      setState(() {
+        _pendingBulkPages = pages;
+        _pendingBulkBatchId = batchId;
+        _pendingBulkStatus = status;
+        _pendingBackendConfirmation = pending;
+        _remainingToPrint = remaining;
+        _pendingBulkRestoreError = null;
+      });
+    }
     await _secureStorage.write(
       key: EnvironmentConfig.storageKey('pending_measurement_card_bulk'),
       value: payload,
@@ -585,25 +610,18 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
         (decoded['pages'] is! List)) {
       throw Exception('بيانات دفعة الطباعة المحفوظة تالفة.');
     }
-    if (!mounted) return;
-    setState(() {
-      _pendingBulkPages = pages;
-      _pendingBulkBatchId = batchId;
-      _pendingBackendConfirmation = pending;
-      _remainingToPrint = remaining;
-      _pendingBulkRestoreError = null;
-    });
   }
 
   Future<void> _clearPendingBulk() async {
-    _pendingBulkPages = const [];
-    _pendingBulkBatchId = null;
-    _pendingBackendConfirmation = const [];
-    _remainingToPrint = const [];
-    _pendingBulkRestoreError = null;
     await _secureStorage.delete(
       key: EnvironmentConfig.storageKey('pending_measurement_card_bulk'),
     );
+    _pendingBulkPages = const [];
+    _pendingBulkBatchId = null;
+    _pendingBulkStatus = null;
+    _pendingBackendConfirmation = const [];
+    _remainingToPrint = const [];
+    _pendingBulkRestoreError = null;
   }
 
   @override
@@ -976,11 +994,14 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
   }
 
   Future<void> _failPrint(int printHistoryId, String reason) async {
-    await http.post(
+    final response = await http.post(
       Uri.parse('${widget.baseUrl}/printing/history/$printHistoryId/fail'),
       headers: _authHeaders,
       body: jsonEncode({'failureReason': reason}),
     );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception(_readApiError(response));
+    }
   }
 
   String _readApiError(http.Response response) {
@@ -1287,21 +1308,27 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
     if (_loadingPrintAction || !mounted) return;
     setState(() => _loadingPrintAction = true);
     _PrintHistoryRecord? prepared;
+    var dialogStarted = false;
     try {
       final prepareStopwatch = Stopwatch()..start();
       prepared = await _preparePrint(piece, form);
       debugPrint(
         '[PrintTiming] MEASUREMENT_PREPARE_API_MS=${prepareStopwatch.elapsedMilliseconds}',
       );
-      if (!mounted) return;
+      if (!mounted) throw StateError('أغلقت الشاشة قبل بدء الطباعة.');
       final copyNumber = prepared.copyNumber;
-      await _PrintService.execute(
+      final printed = await _PrintService.execute(
         context: context,
         piece: piece,
         header: _header,
         target: target,
         copyNumber: copyNumber,
+        onDialogStarted: () => dialogStarted = true,
       );
+      if (!printed) {
+        dialogStarted = false;
+        throw StateError('ألغيت نافذة الطباعة.');
+      }
       await _completePrint(piece, prepared.printHistoryId, form?.cashAccountId);
       await _refreshUnprintedSummary();
       if (mounted) {
@@ -1313,16 +1340,19 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
         );
       }
     } catch (error) {
-      if (prepared != null && prepared.printStatus == 'Reserved') {
+      var detail = error.toString();
+      if (dialogStarted) {
+        detail = '$detail؛ نتيجة الطباعة أو الاعتماد غير محسومة، راجع السجل قبل إعادة المحاولة.';
+      } else if (prepared != null && prepared.printStatus == 'Reserved') {
         try {
           await _failPrint(prepared.printHistoryId, error.toString());
-        } catch (_) {
-          // The backend remains the source of truth for failed reservations.
+        } catch (failure) {
+          detail = '$detail؛ تعذر تحرير الحجز ${prepared.printHistoryId}: $failure';
         }
       }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذر اعتماد الطباعة: $error')),
+          SnackBar(content: Text('تعذر اعتماد الطباعة: $detail')),
         );
       }
     } finally {
@@ -1376,11 +1406,20 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
 
   Future<void> _executeBulkPrint(_PrintTarget target, {int? orderId}) async {
     if (_loadingPrintAction || !mounted) return;
+    if (!_pendingBulkRestoreComplete ||
+      _pendingBulkBatchId != null || _pendingBulkRestoreError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('راجع دفعة الطباعة المعلقة قبل بدء دفعة جديدة.')));
+      return;
+    }
     setState(() => _loadingPrintAction = true);
     final bulkStopwatch = Stopwatch()..start();
+    final batchId = const Uuid().v4();
+    var pages = <_BulkPrintPage>[];
+    var dialogStarted = false;
+    var cancellationAttempted = false;
 
     try {
-      final batchId = const Uuid().v4();
       final response = await http.post(
         Uri.parse('${widget.baseUrl}/printing/bulk/prepare'),
         headers: _authHeaders,
@@ -1398,16 +1437,62 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
       final reserved = (body['reservedItems'] as List? ?? const [])
           .whereType<Map<String, dynamic>>()
           .toList();
-      final cards = (body['cards'] as List? ?? const [])
+        final cards = (body['cards'] is List ? body['cards'] as List : const [])
           .whereType<Map<String, dynamic>>()
           .toList();
-      final skipped = (body['skipped'] as List? ?? const [])
+        final skipped = (body['skipped'] is List ? body['skipped'] as List : const [])
           .map((item) => item.toString())
           .toList();
       if (reserved.isEmpty) {
         throw Exception(skipped.isEmpty
             ? 'لا توجد بطاقات مؤهلة للطباعة في النطاق المطلوب.'
             : 'تعذر حجز البطاقات: ${skipped.join(' | ')}');
+      }
+
+      pages = reserved.asMap().entries.map((entry) {
+        final item = entry.value;
+        return _BulkPrintPage(
+          pageNumber: entry.key + 1,
+          isReadyMade: item['isReadyMade'] == true,
+          pieceId: item['pieceId'] is num ? (item['pieceId'] as num).toInt() : 0,
+          printHistoryId: item['printHistoryId'] is num
+              ? (item['printHistoryId'] as num).toInt()
+              : 0,
+          printRequestId: item['printRequestId']?.toString() ?? '',
+          copyNumber: 1,
+          orderNumber: '',
+          trackingCode: '',
+          pieceType: '',
+          pieceNumber: null,
+          cardJson: const <String, dynamic>{},
+        );
+      }).toList();
+      await _persistPendingBulk(batchId, pages, status: 'reserved');
+
+      pages = reserved.asMap().entries.map((entry) {
+        final item = entry.value;
+        final isReadyMade = item['isReadyMade'] == true;
+        final pieceId = (item['pieceId'] as num?)?.toInt() ?? 0;
+        final card = cards.where((candidate) =>
+            (candidate['isReadyMade'] == true) == isReadyMade &&
+            (candidate['pieceId'] as num?)?.toInt() == pieceId).firstOrNull;
+        return _BulkPrintPage(
+          pageNumber: entry.key + 1,
+          isReadyMade: isReadyMade,
+          pieceId: pieceId,
+          printHistoryId: (item['printHistoryId'] as num?)?.toInt() ?? 0,
+          printRequestId: item['printRequestId']?.toString() ?? '',
+          copyNumber: (item['copyNumber'] as num?)?.toInt() ?? 1,
+          orderNumber: (card?['orderNumber'] ?? '').toString(),
+          trackingCode: (card?['trackingCode'] ?? '').toString(),
+          pieceType: (card?['pieceType'] ?? '').toString(),
+          pieceNumber: (card?['pieceNumber'] as num?)?.toInt(),
+          cardJson: card ?? const <String, dynamic>{},
+        );
+      }).toList();
+      await _persistPendingBulk(batchId, pages, status: 'reserved');
+      if (pages.any((page) => page.printHistoryId <= 0 || page.cardJson.isEmpty)) {
+        throw StateError('بيانات حجز الدفعة غير مكتملة.');
       }
 
       final copiesByKey = <String, int>{};
@@ -1420,7 +1505,7 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
 
       final pieces = <_OrderPieceDetail>[];
       final copyNumbers = <int>[];
-      final pages = <_BulkPrintPage>[];
+      final builtPages = <_BulkPrintPage>[];
       for (var index = 0; index < cards.length; index++) {
         final card = cards[index];
         final isReadyMade = card['isReadyMade'] == true;
@@ -1446,8 +1531,8 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
           readyMade: isReadyMade,
         ));
         copyNumbers.add(copyNumber);
-        pages.add(_BulkPrintPage(
-          pageNumber: pages.length + 1,
+        builtPages.add(_BulkPrintPage(
+          pageNumber: builtPages.length + 1,
           isReadyMade: isReadyMade,
           pieceId: pieceId,
           printHistoryId: printHistoryId,
@@ -1461,10 +1546,12 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
         ));
       }
 
-      if (pieces.isEmpty) {
+      if (pieces.isEmpty || builtPages.length != pages.length ||
+          builtPages.map((page) => page.printHistoryId).toSet().length != pages.length) {
         throw Exception('تعذر بناء بيانات بطاقات الدفعة.');
       }
 
+      pages = builtPages;
       await _persistPendingBulk(batchId, pages, status: 'readyForPrint');
       debugPrint(
         '[PrintTiming] BULK_PREPARE_API_MS=${bulkStopwatch.elapsedMilliseconds}',
@@ -1475,15 +1562,28 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
         copyNumbers,
         _header,
       );
+      if (!mounted) throw StateError('أغلقت الشاشة قبل بدء الطباعة.');
 
       final bulkLayoutStopwatch = Stopwatch()..start();
       debugPrint(
         '[PrintTiming] TIME_BEFORE_LAYOUTPDF_MS=${bulkStopwatch.elapsedMilliseconds}',
       );
-      await Printing.layoutPdf(
+      await _persistPendingBulk(batchId, pages, status: 'awaitingConfirmation');
+      dialogStarted = true;
+      final printed = await Printing.layoutPdf(
         name: _PrintService.measurementFileName(pieces),
         onLayout: (_) async => bytes,
       );
+      if (!printed) {
+        dialogStarted = false;
+        cancellationAttempted = true;
+        await _cancelNewBulk(batchId, pages);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text('ألغيت نافذة الطباعة وحُررت حجوزات الدفعة.')));
+        }
+        return;
+      }
       debugPrint(
         '[PrintTiming] LAYOUTPDF_RETURN_MS=${bulkLayoutStopwatch.elapsedMilliseconds}',
       );
@@ -1505,9 +1605,21 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
                 'تم تجهيز دفعة بطاقات من ${reserved.length} بطاقة عبر نافذة طباعة واحدة.')),
       );
     } catch (error) {
+      var detail = error.toString();
+      if (pages.isNotEmpty && !dialogStarted && !cancellationAttempted) {
+        try {
+          await _cancelNewBulk(batchId, pages);
+        } catch (failure) {
+          detail = '$detail؛ تعذر حفظ أو إلغاء الحجز: $failure';
+        }
+      } else if (dialogStarted) {
+        detail = '$detail؛ نتيجة الطباعة غير محسومة، راجع الدفعة قبل إعادة الطباعة.';
+      } else {
+        detail = '$detail؛ معرف الدفعة للمراجعة: $batchId';
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تعذر تنفيذ الطباعة الجماعية: $error')),
+        SnackBar(content: Text('تعذر تنفيذ الطباعة الجماعية: $detail')),
       );
     } finally {
       if (mounted) setState(() => _loadingPrintAction = false);
@@ -2096,9 +2208,71 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
           String batchId, List<_BulkPrintPage> pages) =>
       _syncBulkPages(batchId, pages, confirm: false);
 
+  Future<void> _cancelNewBulk(
+      String batchId, List<_BulkPrintPage> pages) async {
+    Object? storageError;
+    try {
+      await _persistPendingBulk(batchId, pages, status: 'cancelPending');
+    } catch (error) {
+      storageError = error;
+    }
+    final result = await _cancelBulkPages(batchId, pages);
+    final remaining = pages
+        .where((page) => !result.acceptedIds.contains(page.printHistoryId))
+        .toList();
+    if (remaining.isEmpty) {
+      await _clearPendingBulk();
+      return;
+    }
+    try {
+      await _persistPendingBulk(batchId, remaining, status: 'cancelPending');
+    } catch (error) {
+      storageError = error;
+    }
+    throw StateError(
+        'الحجوزات المعلقة ${remaining.map((page) => page.printHistoryId).join(', ')}، الدفعة $batchId: '
+        '${result.isSuccess ? 'لم يؤكد الخادم إلغاء جميع الحجوزات' : result.errorMessage}'
+        '${storageError == null ? '' : '؛ تعذر الحفظ المحلي: $storageError'}');
+  }
+
   Future<void> _resumePendingBulk() async {
+    if (_loadingPrintAction || !mounted) return;
+    setState(() => _loadingPrintAction = true);
+    try {
+      await _resumePendingBulkCore();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('تعذر استئناف الدفعة؛ راجع حالتها: $error')));
+      }
+    } finally {
+      if (mounted) setState(() => _loadingPrintAction = false);
+    }
+  }
+
+  Future<void> _resumePendingBulkCore() async {
     if (_pendingBulkBatchId == null || _pendingBulkPages.isEmpty) return;
     await _reconcilePendingBulk();
+    if (!mounted || _pendingBulkBatchId == null || _pendingBulkPages.isEmpty) return;
+    if (_pendingBulkRestoreError != null || _pendingBulkStatus == 'syncConflict') return;
+    if (_pendingBulkStatus == 'reserved' || _pendingBulkStatus == 'cancelPending') {
+      try {
+        await _cancelNewBulk(_pendingBulkBatchId!, _pendingBulkPages);
+        await _refreshUnprintedSummary();
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('تعذر إلغاء الحجز: $error')));
+        }
+      }
+      return;
+    }
+    if (_pendingBulkStatus == 'awaitingConfirmation' ||
+        _pendingBulkStatus == 'printDialogReturned' ||
+        (_pendingBulkStatus == 'syncFailed' && _pendingBackendConfirmation.isEmpty)) {
+      await _showBulkOutcomeDialog(_pendingBulkBatchId!, _pendingBulkPages);
+      return;
+    }
 
     if (_pendingBackendConfirmation.isNotEmpty) {
       final pendingSync = await _confirmBulkPages(
@@ -2163,10 +2337,23 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
     final copyNumbers = resumable.map((page) => page.copyNumber).toList();
     final bytes = await _MeasurementCardPdfGenerator.generateMany(
         pieces, copyNumbers, _header);
-    await Printing.layoutPdf(
+    await _persistPendingBulk(_pendingBulkBatchId!, resumable,
+        status: 'awaitingConfirmation');
+    final printed = await Printing.layoutPdf(
       name: _PrintService.measurementFileName(pieces),
       onLayout: (_) async => bytes,
     );
+    if (!printed) {
+      try {
+        await _cancelNewBulk(_pendingBulkBatchId!, resumable);
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('تعذر إلغاء الحجز: $error')));
+        }
+      }
+      return;
+    }
     await _persistPendingBulk(_pendingBulkBatchId!, resumable,
         status: 'printDialogReturned');
     await _showBulkOutcomeDialog(_pendingBulkBatchId!, resumable);
@@ -2497,7 +2684,7 @@ class _MeasurementCardsTabState extends State<_MeasurementCardsTab> {
             SizedBox(
               width: double.infinity,
               child: OutlinedButton.icon(
-                onPressed: _resumePendingBulk,
+                onPressed: _loadingPrintAction ? null : _resumePendingBulk,
                 icon: const Icon(Icons.restart_alt),
                 label: Text(
                     'استئناف دفعة غير محسومة (${_pendingBulkPages.length} بطاقة)'),
@@ -2689,11 +2876,12 @@ class _PrintService {
     );
   }
 
-  static Future<void> execute({
+  static Future<bool> execute({
     required BuildContext context,
     required _OrderPieceDetail piece,
     required _MeasurementHeaderSettings header,
     required _PrintTarget target,
+    required void Function() onDialogStarted,
     int copyNumber = 1,
   }) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
@@ -2708,7 +2896,8 @@ class _PrintService {
         debugPrint(
           '[PrintTiming] TIME_BEFORE_LAYOUTPDF_MS=${stopwatch.elapsedMilliseconds}',
         );
-        await Printing.layoutPdf(
+        onDialogStarted();
+        final printed = await Printing.layoutPdf(
           name: measurementFileName([piece]),
           onLayout: (_) => bytes,
         );
@@ -2718,21 +2907,15 @@ class _PrintService {
         debugPrint(
           '[PrintTiming] TOTAL_PRINT_MS=${stopwatch.elapsedMilliseconds}',
         );
+        if (!printed) return false;
         messenger?.showSnackBar(
           const SnackBar(
             content: Text('تم إرسال البطاقة إلى نافذة الطباعة المكتبية.'),
           ),
         );
-        break;
+        return true;
       case _PrintTarget.labelPrinter:
-        messenger?.showSnackBar(
-          const SnackBar(
-            content: Text(
-              'طباعة الملصقات قابلة للتوسعة لاحقاً؛ لا يوجد تكامل فعلي للطابعة الحالية في هذه المرحلة.',
-            ),
-          ),
-        );
-        break;
+        throw UnsupportedError('طابعة الملصقات غير متاحة لهذه البطاقة.');
     }
   }
 }
@@ -3651,10 +3834,7 @@ class _FabricRollLabelsTabState extends State<_FabricRollLabelsTab> {
 
   Future<Uint8List> _buildPdf(List<_FabricRollLabel> labels,
       {bool includeCatalogLabels = true}) async {
-    pw.Font? arabicFont;
-    try {
-      arabicFont = await DocumentPrintSupport.loadArabicFont();
-    } catch (_) {}
+    final arabicFont = await DocumentPrintSupport.loadArabicFont();
 
     final pdf = pw.Document();
     final pageFormat = PdfPageFormat(
@@ -3794,7 +3974,8 @@ class _FabricRollLabelsTabState extends State<_FabricRollLabelsTab> {
     try {
       final bytes =
           await _buildPdf(labels, includeCatalogLabels: includeCatalogLabels);
-      await Printing.layoutPdf(onLayout: (_) async => bytes);
+      final printed = await Printing.layoutPdf(onLayout: (_) async => bytes);
+      if (!printed) return;
       if (!mounted) return;
       final printOperationId = const Uuid().v4();
       final printRecordResponse = await http.post(

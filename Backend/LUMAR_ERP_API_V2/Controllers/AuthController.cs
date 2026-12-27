@@ -5,7 +5,7 @@ using LUMAR_ERP_API_V2.Repositories;
 using Microsoft.AspNetCore.Mvc;
 namespace LUMAR_ERP_API_V2.Controllers;
 [ApiController, Route("auth")]
-public sealed class AuthController(IAuthService service, ILogger<AuthController> logger, IAuthenticatedUserContext? userContext = null) : ControllerBase
+public sealed class AuthController(IAuthService service, ILogger<AuthController> logger, IAuthenticatedUserContext? userContext = null, ProtectedAreasGrantService? protectedAreasGrants = null) : ControllerBase
 {
     [HttpPost("login")] public async Task<ActionResult<SessionDto>> Login(LoginDto request,CancellationToken ct){var result=await service.LoginAsync(request,ct);return result is null?Unauthorized("Invalid username or password."):Ok(result);}
     [HttpGet("protected-areas/status")]
@@ -23,7 +23,17 @@ public sealed class AuthController(IAuthService service, ILogger<AuthController>
         if (currentUser is null) return Unauthorized(new { message = "جلسة الدخول مطلوبة." });
         if (request is null || string.IsNullOrWhiteSpace(request.Password))
             return Ok(new ProtectedAreasVerificationResultDto(false));
-        return Ok(new ProtectedAreasVerificationResultDto(await service.VerifyProtectedAreasPasswordAsync(request.Password, ct)));
+        if (!await service.VerifyProtectedAreasPasswordAsync(request.Password, ct))
+            return Ok(new ProtectedAreasVerificationResultDto(false));
+        if (protectedAreasGrants is null)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        var status = await service.GetProtectedAreasStatusAsync(ct);
+        var minutes = string.Equals(status.DurationMode, "manual", StringComparison.OrdinalIgnoreCase)
+            ? 30
+            : Math.Clamp(status.DurationMinutes, 1, 1440);
+        var grant = protectedAreasGrants.Issue(currentUser.UserId, Token.Trim(), TimeSpan.FromMinutes(minutes));
+        Response.Headers.CacheControl = "no-store";
+        return Ok(new ProtectedAreasVerificationResultDto(true, grant.Token, grant.ExpiresAtUtc));
     }
 
     [HttpPost("protected-areas/password")]
@@ -143,7 +153,14 @@ public sealed class AuthController(IAuthService service, ILogger<AuthController>
     }
     [HttpGet("me")] public async Task<ActionResult<CurrentUserDto>> Me(CancellationToken ct){var user=await service.GetCurrentUserAsync(Token,ct);return user is null?Unauthorized():Ok(user);}
     [HttpGet("account-type")] public async Task<ActionResult<AccountTypeDto>> AccountType(CancellationToken ct){var account=await service.GetAccountTypeAsync(Token,ct);return account is null?Unauthorized():Ok(account);}
-    [HttpPost("logout")] public async Task<IActionResult> Logout(CancellationToken ct)=>await service.LogoutAsync(Token,ct)?NoContent():Unauthorized();
+    [HttpPost("logout")]
+    public async Task<IActionResult> Logout(CancellationToken ct)
+    {
+        var user = await ResolveBearerUserAsync(ct);
+        if (!await service.LogoutAsync(Token, ct)) return Unauthorized();
+        if (user is not null) protectedAreasGrants?.Revoke(user.UserId, Token.Trim());
+        return NoContent();
+    }
     [HttpPut("username")] public async Task<ActionResult<SessionDto>> Username(ChangeUsernameDto request,CancellationToken ct){try{var result=await service.ChangeUsernameAsync(Token,request,ct);return result is null?BadRequest("Unable to change username."):Ok(result);}catch(ArgumentException){return Conflict("Username already exists.");}}
     [HttpPut("password")] public async Task<IActionResult> Password(ChangePasswordDto request,CancellationToken ct)=>await service.ChangePasswordAsync(Token,request,ct)?NoContent():BadRequest("Unable to change password.");
     private async Task<CurrentUserDto?> ResolveBearerUserAsync(CancellationToken ct)

@@ -181,7 +181,7 @@ class FinanceRepository {
     required String sourceOperationId,
   }) async {
     final result = await AuthenticatedApiClient(auth: _auth, client: _client)
-        .postObject('/finance/cash-capital-funding', {
+        .postProtectedObject('/finance/cash-capital-funding', {
       'cashAccountId': cashAccountId,
       'amount': amount,
       'fundingDate': fundingDate.toIso8601String().substring(0, 10),
@@ -191,6 +191,18 @@ class FinanceRepository {
     });
     return CashCapitalFundingResult.fromJson(result);
   }
+
+  Future<JsonMap> reverseCashCapitalFunding({
+    required int capitalFundingTransactionId,
+    required String sourceOperationId,
+    required String reason,
+  }) =>
+      AuthenticatedApiClient(auth: _auth, client: _client)
+          .postProtectedObject('/finance/cash-capital-funding/reverse', {
+        'capitalFundingTransactionId': capitalFundingTransactionId,
+        'sourceOperationId': sourceOperationId,
+        'reason': reason,
+      });
 
   Future<List<CustomerLedgerEntry>> getCustomerLedger(int customerId) => _list(
       '/finance/customers/$customerId/ledger', CustomerLedgerEntry.fromJson);

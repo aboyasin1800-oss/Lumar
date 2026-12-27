@@ -37,6 +37,17 @@ class AuthenticatedApiClient {
     return _decodeObject(response, path);
   }
 
+  Future<Map<String, dynamic>> postProtectedObject(
+      String path, Map<String, dynamic> body) async {
+    final grant = auth.protectedAreasGrant;
+    if (grant == null) {
+      throw ApiClientException(path, 403, 'افتح المناطق الحساسة مجددًا.');
+    }
+    final response = await _send('POST', path,
+        body: body, extraHeaders: {'X-Protected-Areas-Grant': grant});
+    return _decodeObject(response, path);
+  }
+
   Future<Map<String, dynamic>> putObject(
       String path, Map<String, dynamic> body) async {
     final response = await _send('PUT', path, body: body);
@@ -51,8 +62,9 @@ class AuthenticatedApiClient {
   }
 
   Future<http.Response> _send(String method, String path,
-      {Map<String, dynamic>? body}) async {
+      {Map<String, dynamic>? body, Map<String, String>? extraHeaders}) async {
     final headers = <String, String>{'Accept': 'application/json'};
+    if (extraHeaders != null) headers.addAll(extraHeaders);
     final token = auth.token;
     if (token != null && token.trim().isNotEmpty) {
       headers['Authorization'] = 'Bearer ${token.trim()}';
@@ -102,7 +114,8 @@ class AuthenticatedApiClient {
       } else if (decoded is Map) {
         payload = Map<String, dynamic>.from(decoded);
       }
-      message = (payload?['message'] ?? payload?['title'] ?? message).toString();
+      message =
+          (payload?['message'] ?? payload?['title'] ?? message).toString();
     } catch (_) {}
 
     final structuredMessage = payload != null
@@ -131,8 +144,10 @@ class AuthenticatedApiClient {
     );
   }
 
-  String _structuredFailureMessage(Map<String, dynamic> payload, String fallbackMessage) {
-    final message = (payload['message'] ?? payload['title'] ?? fallbackMessage).toString();
+  String _structuredFailureMessage(
+      Map<String, dynamic> payload, String fallbackMessage) {
+    final message =
+        (payload['message'] ?? payload['title'] ?? fallbackMessage).toString();
     final parts = <String>[message];
     final stage = payload['failureStage']?.toString();
     if (stage != null && stage.isNotEmpty) {
@@ -197,5 +212,3 @@ class StructuredApiException extends ApiClientException {
   final String correlationId;
   final String timestampUtc;
 }
-
-
